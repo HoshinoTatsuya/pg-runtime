@@ -13,7 +13,7 @@ import { Pool } from 'pg';
 export function createPoolerDb(connectionString: string) {
   const pool = new Pool({ connectionString, max: 20, query_timeout: 10_000 });
   assertPoolerCompatible(pool);
-  return drizzle(pool);
+  return drizzle({ client: pool });
 }
 
 export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {

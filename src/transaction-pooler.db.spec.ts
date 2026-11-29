@@ -75,14 +75,17 @@ describePooler('transactionPooler on a real PgBouncer [requires PG_TEST_URL and 
   };
 
   const run = <T>(work: (tx: never, client: PoolClient) => Promise<T>, options = {}) =>
-    transactionKeepingFailure(drizzle(pool), work as never, { transactionPooler: true, ...options }).then(
+    transactionKeepingFailure(drizzle({ client: pool }), work as never, {
+      transactionPooler: true,
+      ...options,
+    }).then(
       (value) => ({ value }),
       (error: unknown) => ({ error }),
     );
 
   const ourPid = async (): Promise<number> =>
     transactionKeepingFailure(
-      drizzle(pool),
+      drizzle({ client: pool }),
       async (_tx, client) =>
         (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]?.pid,
       { transactionPooler: true },
@@ -217,14 +220,14 @@ describePooler('transactionPooler on a real PgBouncer [requires PG_TEST_URL and 
   });
 
   it('advisory locks: withAdvisoryLock (xact) behind a pooler passes, withSessionAdvisoryLock with transactionPooler is refused before connecting', async () => {
-    const value = await withAdvisoryLock(drizzle(pool), 'job', async () => 'locked', {
+    const value = await withAdvisoryLock(drizzle({ client: pool }), 'job', async () => 'locked', {
       timeoutMs: 1_000,
       transactionPooler: true,
     });
     expect(value).toBe('locked');
     const before = pool.totalCount;
     await expect(
-      withSessionAdvisoryLock(drizzle(pool), 'job', async () => 'never', {
+      withSessionAdvisoryLock(drizzle({ client: pool }), 'job', async () => 'never', {
         timeoutMs: 1_000,
         transactionPooler: true,
       }),
@@ -385,7 +388,7 @@ describePooler('transactionPooler on a real PgBouncer [requires PG_TEST_URL and 
 
   it('sessionStateCheck without transactionPooler: refused before connecting', async () => {
     await expect(
-      transactionKeepingFailure(drizzle(pool), async () => 'x', { sessionStateCheck: true }),
+      transactionKeepingFailure(drizzle({ client: pool }), async () => 'x', { sessionStateCheck: true }),
     ).rejects.toThrow('only together with transactionPooler');
     expect(pool.totalCount).toBe(0);
   });
@@ -421,7 +424,7 @@ describePooler('transactionPooler on a real PgBouncer [requires PG_TEST_URL and 
       "SELECT current_setting('TimeZone') AS tz, current_setting('application_name') AS app, current_setting('statement_timeout') AS st";
     const read = () =>
       transactionKeepingFailure(
-        drizzle(connectPool),
+        drizzle({ client: connectPool }),
         async (_tx, client) =>
           (await client.query<{ tz: string; app: string; st: string }>(SETTINGS)).rows[0],
         { transactionPooler: true },

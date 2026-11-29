@@ -53,8 +53,8 @@ describeDb('withAdvisoryLock / withSessionAdvisoryLock [requires PG_TEST_URL]', 
         };
         const outcome =
           scope === 'xact'
-            ? withAdvisoryLock(drizzle(pool), 'job:busy', work, { timeoutMs: 300 })
-            : withSessionAdvisoryLock(drizzle(pool), 'job:busy', work, { timeoutMs: 300 });
+            ? withAdvisoryLock(drizzle({ client: pool }), 'job:busy', work, { timeoutMs: 300 })
+            : withSessionAdvisoryLock(drizzle({ client: pool }), 'job:busy', work, { timeoutMs: 300 });
         const failure = await withinSeconds(5, outcome).catch((error: unknown) => error);
         expect(failure).toBeInstanceOf(AdvisoryLockTimeoutError);
         expect(ran).toBe(false);
@@ -85,8 +85,8 @@ describeDb('withAdvisoryLock / withSessionAdvisoryLock [requires PG_TEST_URL]', 
         Promise.all(
           Array.from({ length: 4 }, () =>
             scope === 'xact'
-              ? withAdvisoryLock(drizzle(pool), 42, work, { timeoutMs: 5_000, pollMs: 5 })
-              : withSessionAdvisoryLock(drizzle(pool), 42, work, { timeoutMs: 5_000, pollMs: 5 }),
+              ? withAdvisoryLock(drizzle({ client: pool }), 42, work, { timeoutMs: 5_000, pollMs: 5 })
+              : withSessionAdvisoryLock(drizzle({ client: pool }), 42, work, { timeoutMs: 5_000, pollMs: 5 }),
           ),
         ),
       );
@@ -98,7 +98,7 @@ describeDb('withAdvisoryLock / withSessionAdvisoryLock [requires PG_TEST_URL]', 
   it('xact: the work runs in the lock transaction: a work failure rolls back the row and releases the lock', async () => {
     await expect(
       withAdvisoryLock(
-        drizzle(pool),
+        drizzle({ client: pool }),
         7n,
         async (tx) => {
           await tx.execute(sql`INSERT INTO al VALUES ('xact.rolled')`);
@@ -118,7 +118,7 @@ describeDb('withAdvisoryLock / withSessionAdvisoryLock [requires PG_TEST_URL]', 
     const removed = new Promise<unknown>((resolve) => pool.once('remove', resolve));
     let used: unknown;
     await withSessionAdvisoryLock(
-      drizzle(pool),
+      drizzle({ client: pool }),
       'job:self-unlock',
       async (client) => {
         // The work gets a protected connection (a wrapper): the same connection by the server pid.
@@ -140,7 +140,7 @@ describeDb('withAdvisoryLock / withSessionAdvisoryLock [requires PG_TEST_URL]', 
     try {
       setTimeout(() => controller.abort(reason), 100);
       const outcome = withSessionAdvisoryLock(
-        drizzle(pool),
+        drizzle({ client: pool }),
         99,
         async () => {
           ran = true;
@@ -156,18 +156,20 @@ describeDb('withAdvisoryLock / withSessionAdvisoryLock [requires PG_TEST_URL]', 
 
   it('the key and the ceiling are checked before connecting', async () => {
     const work = async (): Promise<void> => undefined;
-    await expect(withAdvisoryLock(drizzle(pool), '', work, { timeoutMs: 100 })).rejects.toThrow('is empty');
-    await expect(withAdvisoryLock(drizzle(pool), 1.5, work, { timeoutMs: 100 })).rejects.toThrow(
+    await expect(withAdvisoryLock(drizzle({ client: pool }), '', work, { timeoutMs: 100 })).rejects.toThrow(
+      'is empty',
+    );
+    await expect(withAdvisoryLock(drizzle({ client: pool }), 1.5, work, { timeoutMs: 100 })).rejects.toThrow(
       'must be a safe integer',
     );
-    await expect(withAdvisoryLock(drizzle(pool), 2n ** 63n, work, { timeoutMs: 100 })).rejects.toThrow(
-      'out of int8 range',
-    );
     await expect(
-      withAdvisoryLock(drizzle(pool), 1, work, { timeoutMs: undefined as unknown as number }),
+      withAdvisoryLock(drizzle({ client: pool }), 2n ** 63n, work, { timeoutMs: 100 }),
+    ).rejects.toThrow('out of int8 range');
+    await expect(
+      withAdvisoryLock(drizzle({ client: pool }), 1, work, { timeoutMs: undefined as unknown as number }),
     ).rejects.toThrow('timeoutMs is required');
-    await expect(withSessionAdvisoryLock(drizzle(pool), 1, work, { timeoutMs: 0 })).rejects.toThrow(
-      'timeoutMs must be an integer greater than zero',
-    );
+    await expect(
+      withSessionAdvisoryLock(drizzle({ client: pool }), 1, work, { timeoutMs: 0 }),
+    ).rejects.toThrow('timeoutMs must be an integer greater than zero');
   });
 });

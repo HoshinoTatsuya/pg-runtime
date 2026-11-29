@@ -147,7 +147,7 @@ describeDb('resetSession: the connect baseline [requires PG_TEST_URL]', () => {
 
   const seen = (pool: Pool, options: TransactionOptions = {}): Promise<Seen> =>
     transactionKeepingFailure(
-      drizzle(pool),
+      drizzle({ client: pool }),
       async (_tx, client) => (await client.query<Seen>(SEEN_SQL)).rows[0] as Seen,
       options,
     );
@@ -196,7 +196,9 @@ describeDb('resetSession: the connect baseline [requires PG_TEST_URL]', () => {
   it('finding: after the cleanup the connect settings are in place: an unqualified name resolves to the same schema', async () => {
     const { pool, connectErrors } = poolWithConnect();
     expect(await seen(pool, { resetSession: true })).toEqual(connectState());
-    await transactionKeepingFailure(drizzle(pool), async () => 'clean work', { resetSession: true });
+    await transactionKeepingFailure(drizzle({ client: pool }), async () => 'clean work', {
+      resetSession: true,
+    });
     // An own setting set on connect (`app.conn`) cannot be restored by the cleanup:
     // Postgres does not show own settings in pg_settings; a limitation named in the README.
     expect(await seen(pool, { resetSession: true })).toEqual({ ...connectState(), appConnect: '' });
@@ -205,12 +207,12 @@ describeDb('resetSession: the connect baseline [requires PG_TEST_URL]', () => {
 
   it('counterpart: what the WORK changed is rolled back by the cleanup to the state after connect (both after a success and after a failure)', async () => {
     const { pool, connectErrors } = poolWithConnect();
-    await transactionKeepingFailure(drizzle(pool), dirty, { resetSession: true });
+    await transactionKeepingFailure(drizzle({ client: pool }), dirty, { resetSession: true });
     // An own setting set on connect (`app.conn`) cannot be restored by the cleanup:
     // Postgres does not show own settings in pg_settings; a limitation named in the README.
     expect(await seen(pool)).toEqual({ ...connectState(), appConnect: '' });
     await transactionKeepingFailure(
-      drizzle(pool),
+      drizzle({ client: pool }),
       async (tx, client) => {
         await dirty(tx, client);
         throw new Error('work failure');
@@ -223,7 +225,7 @@ describeDb('resetSession: the connect baseline [requires PG_TEST_URL]', () => {
 
   it('without the cleanup what the work changed goes to the next owner (control: the work really changes every setting)', async () => {
     const { pool } = poolWithConnect();
-    await transactionKeepingFailure(drizzle(pool), dirty);
+    await transactionKeepingFailure(drizzle({ client: pool }), dirty);
     expect(await seen(pool)).toEqual({
       searchPath: 'public',
       timeZone: 'UTC',
@@ -254,7 +256,7 @@ describeDb('resetSession: the connect baseline [requires PG_TEST_URL]', () => {
       unqualified: 'public',
     });
     expect(defaults.timeZone).not.toBe('Asia/Tokyo');
-    await transactionKeepingFailure(drizzle(pool), dirty, {
+    await transactionKeepingFailure(drizzle({ client: pool }), dirty, {
       resetSession: true,
       sessionBaseline: SESSION_BASELINE.defaults,
     });
@@ -265,28 +267,28 @@ describeDb('resetSession: the connect baseline [requires PG_TEST_URL]', () => {
     const isSnapshot = (text: string): boolean => text.includes('pg_settings');
     const connect = poolWithConnect();
     for (let round = 0; round < 5; round += 1) {
-      await transactionKeepingFailure(drizzle(connect.pool), dirty, { resetSession: true });
+      await transactionKeepingFailure(drizzle({ client: connect.pool }), dirty, { resetSession: true });
     }
     expect(connect.sent.filter(isSnapshot).map((text) => text.split(';')[0])).toEqual(['BEGIN']);
     // No extra round trips to the database: BEGIN (with the snapshot), the work, COMMIT, the cleanup, per transaction.
     expect(connect.sent.filter((text) => /^(BEGIN|COMMIT|CLOSE ALL)/.test(text)).length).toBe(15);
 
     const defaults = poolWithConnect();
-    await transactionKeepingFailure(drizzle(defaults.pool), dirty, {
+    await transactionKeepingFailure(drizzle({ client: defaults.pool }), dirty, {
       resetSession: true,
       sessionBaseline: SESSION_BASELINE.defaults,
     });
     const plain = poolWithConnect();
-    await transactionKeepingFailure(drizzle(plain.pool), dirty);
+    await transactionKeepingFailure(drizzle({ client: plain.pool }), dirty);
     expect([defaults.sent.filter(isSnapshot), plain.sent.filter(isSnapshot)]).toEqual([[], []]);
     expect([connect.connectErrors, defaults.connectErrors]).toEqual([[], []]);
   });
 
   it('every connection has its own snapshot: the baseline of one connection does not carry over to another', async () => {
     const first = poolWithConnect(['SET search_path TO app, public']);
-    await transactionKeepingFailure(drizzle(first.pool), dirty, { resetSession: true });
+    await transactionKeepingFailure(drizzle({ client: first.pool }), dirty, { resetSession: true });
     const second = poolWithConnect(["SET TIME ZONE 'Asia/Tokyo'"]);
-    await transactionKeepingFailure(drizzle(second.pool), dirty, { resetSession: true });
+    await transactionKeepingFailure(drizzle({ client: second.pool }), dirty, { resetSession: true });
     const [a, b] = [await seen(first.pool), await seen(second.pool)];
     expect([a.searchPath, a.timeZone === 'Asia/Tokyo', b.searchPath, b.timeZone]).toEqual([
       'app, public',
@@ -305,7 +307,7 @@ describeDb('resetSession: the connect baseline [requires PG_TEST_URL]', () => {
     ]);
     const read = () =>
       transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (_tx, client) =>
           (
             await client.query<{ app: string; path: string }>(
@@ -316,13 +318,13 @@ describeDb('resetSession: the connect baseline [requires PG_TEST_URL]', () => {
       );
     const before = await read();
     expect(before).toEqual({ app: name, path: '"we$q$ird", app' });
-    await transactionKeepingFailure(drizzle(pool), dirty, { resetSession: true });
+    await transactionKeepingFailure(drizzle({ client: pool }), dirty, { resetSession: true });
     expect([await read(), connectErrors]).toEqual([before, []]);
   });
 
   it('LISTEN from connect survives the cleanup: a notification after it reaches the connection, the work channel is removed', async () => {
     const { pool, connectErrors } = poolWithConnect(['LISTEN "Conn Ch"']);
-    await transactionKeepingFailure(drizzle(pool), dirty, { resetSession: true });
+    await transactionKeepingFailure(drizzle({ client: pool }), dirty, { resetSession: true });
     const payloads: string[] = [];
     // The work got a protected connection; notifications arrive on the pool connection.
     const raw = await pool.connect();
@@ -360,7 +362,7 @@ describeDb('resetSession: the connect baseline [requires PG_TEST_URL]', () => {
       const refused = poolWithConnect([statement]);
       let ran = false;
       const outcome = await transactionKeepingFailure(
-        drizzle(refused.pool),
+        drizzle({ client: refused.pool }),
         async () => {
           ran = true;
         },
@@ -373,7 +375,7 @@ describeDb('resetSession: the connect baseline [requires PG_TEST_URL]', () => {
 
       const allowed = poolWithConnect([statement]);
       expect(
-        await transactionKeepingFailure(drizzle(allowed.pool), async () => 'ok', {
+        await transactionKeepingFailure(drizzle({ client: allowed.pool }), async () => 'ok', {
           resetSession: true,
           sessionBaseline: SESSION_BASELINE.defaults,
         }),
@@ -393,7 +395,7 @@ describeDb('resetSession: the connect baseline [requires PG_TEST_URL]', () => {
     });
     const users = () =>
       transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (_tx, client) =>
           (
             await client.query<{ session: string; current: string }>(
@@ -404,7 +406,7 @@ describeDb('resetSession: the connect baseline [requires PG_TEST_URL]', () => {
       );
     expect(await users()).toEqual({ session: login, current: rls });
     await transactionKeepingFailure(
-      drizzle(pool),
+      drizzle({ client: pool }),
       async (_tx, client) => {
         await client.query('SET SESSION AUTHORIZATION DEFAULT');
       },
@@ -419,7 +421,7 @@ describeDb('resetSession: the connect baseline [requires PG_TEST_URL]', () => {
     const { pool, connectErrors } = poolWithConnect(['PREPARE conn_stmt AS SELECT 41 + 1 AS n']);
     for (let round = 0; round < 2; round += 1) {
       const n = await transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (_tx, client) => (await client.query<{ n: number }>('EXECUTE conn_stmt')).rows[0]?.n,
         { resetSession: true },
       );
@@ -432,19 +434,19 @@ describeDb('resetSession: the connect baseline [requires PG_TEST_URL]', () => {
     const pool = new Pool({ connectionString: loginUrl, max: 1 });
     pools.push(pool);
     await expect(
-      transactionKeepingFailure(drizzle(pool), async () => 'x', {
+      transactionKeepingFailure(drizzle({ client: pool }), async () => 'x', {
         sessionBaseline: SESSION_BASELINE.connect,
       }),
     ).rejects.toThrow('sessionBaseline only together with resetSession');
     await expect(
-      transactionKeepingFailure(drizzle(pool), async () => 'x', {
+      transactionKeepingFailure(drizzle({ client: pool }), async () => 'x', {
         resetSession: true,
         sessionBaseline: 'session' as never,
       }),
     ).rejects.toThrow('sessionBaseline — connect | defaults');
     expect(pool.totalCount).toBe(0);
-    const nested = await transactionKeepingFailure(drizzle(pool), async () =>
-      transactionKeepingFailure(drizzle(pool), async () => 'inner', {
+    const nested = await transactionKeepingFailure(drizzle({ client: pool }), async () =>
+      transactionKeepingFailure(drizzle({ client: pool }), async () => 'inner', {
         nested: NESTED_TRANSACTION.savepoint,
         sessionBaseline: SESSION_BASELINE.defaults,
       }).catch((error: Error) => error.message),
@@ -458,7 +460,7 @@ describeDb('resetSession: the connect baseline [requires PG_TEST_URL]', () => {
       expect(await seen(pool, { transactionPooler: true })).toEqual(connectState());
     }
     const leaked = await transactionKeepingFailure(
-      drizzle(pool),
+      drizzle({ client: pool }),
       async (_tx, client) => client.query("DO $$BEGIN EXECUTE 'SET search_path = ' || 'public'; END$$"),
       { transactionPooler: true },
     ).catch((error: unknown) => error);

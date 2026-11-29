@@ -5,36 +5,111 @@
 
 [Russian version](README.ru.md) · [Changelog](CHANGELOG.md)
 
-Postgres transactions for [drizzle-orm](https://orm.drizzle.team) over [node-postgres](https://node-postgres.com)
-that never leak, poison or misreport a pool connection.
-
-`db.transaction` in drizzle-orm 0.45.2 has defects that only show up when something goes wrong — which is
-exactly when you need the transaction layer to be right:
-
-| `db.transaction` | `transactionKeepingFailure` |
-|---|---|
-| BEGIN runs before `try`: if it fails, the connection is never returned to the pool (ten such failures hang every database call) | BEGIN is inside `try`; the connection always goes back |
-| a COMMIT failure on a broken connection is replaced by the ROLLBACK failure | you get the original failure |
-| a connection whose ROLLBACK failed goes back to the pool as healthy | `release(error)`: the pool destroys it |
-| COMMIT answered with ROLLBACK (the work caught a failed query) counts as success while nothing was stored | `CommitRolledBackError` |
-| a connection lost after COMMIT was sent is reported as a plain failure | `CommitOutcomeUnknownError`: "may be committed", never retried |
-| the server closing an idle session (`idle_in_transaction_session_timeout`, failover) crashes the process with an unhandled `'error'` event | `TransactionConnectionLostError` |
-| a nested call on the same pool waits for a second connection: with `max` concurrent callers the pool deadlocks | `NestedTransactionError`, or a savepoint on request |
-
-On top of that the package gives you transaction-scoped settings and timeouts, retries on serialization
-failures and deadlocks, RLS tenant context, advisory locks with a timeout, and guards for running behind
-PgBouncer in transaction mode. Everything is tested against a real Postgres and a real PgBouncer.
-
-## Install
+drizzle's `db.transaction` over node-postgres resolves a transaction that Postgres rolled back, and in drizzle-orm
+0.45 a failed BEGIN also leaks the pool connection and a failed ROLLBACK puts a broken connection back into the pool;
+`transactionKeepingFailure` runs the same `tx` work so that you get the real outcome and the connection is either
+healthy or destroyed.
 
 ```sh
 pnpm add @hoshinotatsuya/pg-runtime drizzle-orm pg
+```
+
+<!-- example: examples/replace-db-transaction.ts -->
+```ts
+import { transactionKeepingFailure } from '@hoshinotatsuya/pg-runtime';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
+
+// query_timeout bounds BEGIN/COMMIT on a frozen network; drizzle({ client }) works on drizzle-orm 0.45 and 1.0.
+export const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, query_timeout: 10_000 });
+export const db = drizzle({ client: pool });
+
+// Where you had db.transaction(async (tx) => ...): the same tx, the original failure, a healthy pool.
+export const transfer = (from: number, to: number, amount: number) =>
+  transactionKeepingFailure(db, async (tx) => {
+    await tx.execute(sql`UPDATE accounts SET balance = balance - ${amount} WHERE id = ${from}`);
+    await tx.execute(sql`UPDATE accounts SET balance = balance + ${amount} WHERE id = ${to}`);
+  });
+```
+
+## Why not X?
+
+| Instead of pg-runtime | What it does better | What it leaves to you |
+|---|---|---|
+| drizzle's own `db.transaction` | no extra dependency; works with every drizzle driver, not only node-postgres; drizzle-orm 1.0 fixed four of the seven defects below | 0.45: all seven defects below; 1.0: a COMMIT answered with ROLLBACK resolves as success, a break after COMMIT is not reported as "outcome unknown", a nested call on the same pool waits for a second connection |
+| hand-written `pool.connect()` + `BEGIN` / `COMMIT` / `ROLLBACK`, as in the [node-postgres docs](https://node-postgres.com/features/transactions) | no dependency, every line in your code | that example calls `client.release()` without an argument even after ROLLBACK failed (a truthy argument [destroys the client](https://node-postgres.com/apis/pool)), attaches no `'error'` listener to the checked-out client and does not look at what COMMIT answered; you get a raw `PoolClient`, not a drizzle `tx` |
+| the transaction API of a driver other than node-postgres (postgres.js, Neon serverless, PGlite) | it is the only option there | everything in this README: this package works only with a node-postgres `Pool` and drizzle-orm 0.45 or 1.0 |
+
+### Why not `db.transaction`?
+
+What drizzle's node-postgres `db.transaction` does on each line. Every row is checked on both lines by
+[`src/drizzle-own-transaction.db.spec.ts`](src/drizzle-own-transaction.db.spec.ts) (the suite runs once against
+each line; the `'error'` row by counting listeners, not by crashing the process) and was read in
+`node-postgres/session.js` of the published package. That file of 0.45.4 is byte-identical to 0.45.2, the 0.45
+devDependency here.
+
+| `db.transaction` | drizzle-orm 0.45.4 | drizzle-orm 1.0.0-rc.6 | Upstream | `transactionKeepingFailure` |
+|---|---|---|---|---|
+| a failed BEGIN | the connection is never returned to the pool: `max` such failures hang every database call | fixed: the connection is destroyed | issue [#6633](https://github.com/drizzle-team/drizzle-orm/issues/6633) (open, labelled fixed-in-beta); PRs [#6242](https://github.com/drizzle-team/drizzle-orm/pull/6242), [#6348](https://github.com/drizzle-team/drizzle-orm/pull/6348) (both open) | the connection is destroyed |
+| a COMMIT failure followed by a failed ROLLBACK | the ROLLBACK failure is thrown, the COMMIT failure is lost | fixed: the COMMIT failure is thrown | PR [#6348](https://github.com/drizzle-team/drizzle-orm/pull/6348) (open) | the original failure, or `CommitOutcomeUnknownError` (next rows) |
+| a connection whose ROLLBACK failed | goes back to the pool as healthy | fixed: released with the error, the pool destroys it | PR [#6120](https://github.com/drizzle-team/drizzle-orm/pull/6120) (open), issue [#6114](https://github.com/drizzle-team/drizzle-orm/issues/6114) (closed) | destroyed |
+| the server closes the session while the work waits (`idle_in_transaction_session_timeout`, failover) | no `'error'` listener on the checked-out client: the unhandled `'error'` event crashes the process | fixed while the transaction runs: a listener records the break; the client is held until the callback settles | issue [#6701](https://github.com/drizzle-team/drizzle-orm/issues/6701) (open) | `TransactionConnectionLostError` with the server's cause |
+| COMMIT answered with ROLLBACK (the work caught a failed query) | resolves as success, nothing is stored | the same | issue [#6572](https://github.com/drizzle-team/drizzle-orm/issues/6572) (open) | `CommitRolledBackError` |
+| the connection is lost after COMMIT was sent | a plain failure | the same | none found | `CommitOutcomeUnknownError`: "may be committed", never retried |
+| a nested `db.transaction` on the same pool | waits for a second connection: with `max` concurrent callers the pool deadlocks | the same | none found | `NestedTransactionError`, or a savepoint on request |
+
+Under drizzle-orm 1.0 the package is still needed for the last three rows and for everything below.
+
+## What it does
+
+- Runs the work in a transaction on its own pool connection and gives back the original failure; the connection
+  returns healthy or is destroyed ([`transactionKeepingFailure`](#transactionkeepingfailuredb-work-options)).
+- Tells apart "rolled back", "may be committed" and "connection lost" with dedicated errors ([Errors](#errors)).
+- Transaction-scoped timeouts and settings in one query, retries on serialization failures and deadlocks, an
+  `AbortSignal` ([Options](#options-transactionoptions)).
+- RLS tenant context for the current transaction only ([`withTenant`](#withtenanttx-tenantid-setting--apptenant_id)).
+- Transaction and session advisory locks with a timeout ([Advisory locks](#advisory-locks)).
+- Guards for PgBouncer / Odyssey in transaction mode: session-level statements are refused before they are sent,
+  server session changes are detected after the transaction ([Behind a transaction pooler](#behind-a-transaction-pooler)).
+- Optional cleanup of session state before the connection returns to the pool
+  ([Session state](#session-state-of-pool-connections)).
+- Nested calls on the same pool are refused or become savepoints, never a pool deadlock
+  ([Raw SQL and savepoints](#raw-sql-and-savepoints)).
+
+Everything is tested against a real Postgres (15–18) and a real PgBouncer, on drizzle-orm 0.45 and 1.0.
+
+## Contents
+
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [API](#api): [`transactionKeepingFailure`](#transactionkeepingfailuredb-work-options),
+  [`withTenant`](#withtenanttx-tenantid-setting--apptenant_id), [advisory locks](#advisory-locks),
+  [session state](#session-state-of-pool-connections), [transaction pooler](#behind-a-transaction-pooler),
+  [`poolStats`](#poolstatspool--db), [errors](#errors), [constants and types](#constants-and-types)
+- [Guarantees & limits](#guarantees--limits) · [Compatibility](#compatibility) ·
+  [Failure behavior](#failure-behavior) · [Testing & development](#testing--development)
+
+## Requirements
+
+```sh
 pnpm add -D @types/pg
 ```
 
-Peer dependencies: `drizzle-orm >=0.45.2 <0.46`, `pg ^8.18.0`, and optionally `@types/pg >=8.15.0`.
-The package is CommonJS with separate declarations for `import` (`.d.mts`) and `require` (`.d.ts`), so it works
-from CommonJS and ESM projects (`node16`, `nodenext`, `bundler`).
+Peer dependencies: `drizzle-orm >=0.45.2 <0.46 || >=1.0.0-rc.6 <2`, `pg ^8.18.0`, and optionally
+`@types/pg >=8.15.0`. Node.js ≥ 24. The package is CommonJS with separate declarations for `import` (`.d.mts`) and
+`require` (`.d.ts`), so it works from CommonJS and ESM projects (`node16`, `nodenext`, `bundler`).
+
+| | drizzle-orm 0.45 (`>=0.45.2 <0.46`) | drizzle-orm 1.0 (`>=1.0.0-rc.6 <2`) |
+|---|---|---|
+| building the database | `drizzle({ client: pool })` or `drizzle(pool)` | `drizzle({ client: pool })` only: `drizzle(pool)` treats the pool as a config object and builds a new pool from default settings (tested) |
+| relational queries in `tx` (`tx.query.*`) | from `schema` (`relations(...)`) | from `relations` (`defineRelations(...)`) |
+| `casing` | a database option, inherited by `tx` | set where the tables are defined (`pgTableCreator(…, 'snake_case')`), not on the database; `tx` uses the database's dialect |
+| module format of drizzle-orm | CommonJS and ESM | ESM only: this CommonJS package loads it with `require` of an ES module (Node.js ≥ 22.12, so any Node.js this package supports); a jest (CommonJS) test setup must transform drizzle-orm's files, as [`jest.drizzle-1.config.js`](jest.drizzle-1.config.js) does |
+| what `db.transaction` still lacks | the seven rows of the table above | the last three rows |
+| tested | the full suite, typecheck | the full suite (a second run), typecheck |
+
+The package's own API is the same on both lines.
 
 ## Quick start
 
@@ -55,7 +130,7 @@ export const orders = pgTable('orders', {
 export function createDb(connectionString: string) {
   // query_timeout is the only ceiling on BEGIN/COMMIT on a frozen network: always set it.
   const pool = new Pool({ connectionString, max: 10, query_timeout: 10_000 });
-  return { pool, db: drizzle(pool) };
+  return { pool, db: drizzle({ client: pool }) };
 }
 
 type Db = ReturnType<typeof createDb>['db'];
@@ -95,11 +170,12 @@ transactionKeepingFailure<T, Db extends PoolDatabase, Tx extends TransactionHand
 
 Runs `work` in a transaction on a dedicated pool connection and returns its result.
 
-- `db` — `drizzle(pool)` (anything with a pg `Pool` in `$client`; the pool is detected by shape, so two copies of
-  `pg` in a monorepo are fine). Otherwise: `Error` before any query.
-- `tx` — a drizzle transaction over the same connection; it inherits the database's dialect (`casing`), schema
-  (`tx.query.*`), logger and cache. Its type is inferred from **your** database, so `async (tx) => tx.insert(...)`
-  compiles without annotations. Declaring the root client type instead of a transaction does not compile.
+- `db` — `drizzle({ client: pool })` (anything with a pg `Pool` in `$client`; the pool is detected by shape, so two
+  copies of `pg` in a monorepo are fine). Otherwise: `Error` before any query.
+- `tx` — a drizzle transaction over the same connection; it inherits the database's dialect (`casing` on 0.45),
+  relational config (`tx.query.*`: `schema` on 0.45, `relations` on 1.0), logger and cache. Its type is inferred
+  from **your** database, so `async (tx) => tx.insert(...)` compiles without annotations. Declaring the root client
+  type instead of a transaction does not compile.
 - `client` — the transaction's `PoolClient`, for raw SQL with `$1…$n` in the same transaction. Calling
   `client.release()`/`client.end()` or querying through `client` or `tx` after the work returned is
   `TransactionClientMisuseError`.
@@ -428,7 +504,7 @@ import { Pool } from 'pg';
 export function createPoolerDb(connectionString: string) {
   const pool = new Pool({ connectionString, max: 20, query_timeout: 10_000 });
   assertPoolerCompatible(pool);
-  return drizzle(pool);
+  return drizzle({ client: pool });
 }
 
 export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
@@ -543,8 +619,10 @@ bench/capacity.cjs`.
 
 - Node.js ≥ 24.
 - Postgres 15, 16, 17, 18 (the full suite runs on each, with PgBouncer 1.26.1 in front).
-- drizzle-orm `>=0.45.2 <0.46`, pg `^8.18.0`, TypeScript 5.9 – 7 (the consumer matrix covers `commonjs`, `node16`,
-  `nodenext`, `bundler` + ESM, `nodenext` + ESM, latest drizzle-orm/pg, TypeScript 7; ts-jest 29 included).
+- drizzle-orm `>=0.45.2 <0.46` and `>=1.0.0-rc.6 <2` (the full suite and the typecheck run against 0.45.2 and
+  1.0.0-rc.6; differences in [Requirements](#requirements)), pg `^8.18.0`, TypeScript 5.9 – 7 (the consumer matrix
+  covers `commonjs`, `node16`, `nodenext`, `bundler` + ESM, `nodenext` + ESM, latest drizzle-orm/pg, TypeScript 7;
+  ts-jest 29 included; it installs drizzle-orm 0.45).
 
 ## Failure behavior
 
@@ -562,17 +640,20 @@ The package fails closed: anything it cannot prove safe is refused, not let thro
 
 ```sh
 pnpm install
-pnpm test               # starts postgres:17 and PgBouncer 1.26.1 in docker, runs the suite in groups
+pnpm test               # starts postgres:17 and PgBouncer 1.26.1 in docker, runs the suite in groups, twice
 pnpm run test:consumers # packs the package and compiles it in throwaway consumer projects
-pnpm typecheck          # sources and examples/
+pnpm typecheck          # sources and examples/, against drizzle-orm 0.45 and 1.0
 pnpm lint
 pnpm build
 ```
 
 `pnpm test` needs Docker. It runs Jest through `jest-groups`: groups of at most 300 tests, at most two workers,
-strictly one group after another, and fails on skipped tests. With `PG_TEST_URL` and `PG_POOLER_URL` set (a Postgres
-superuser URL and the same database through PgBouncer in transaction mode with one server connection per database)
-no Docker is started; `PG_TEST_IMAGE` selects another Postgres image. `test:consumers` needs network access to the
+strictly one group after another, and fails on skipped tests. The suite runs twice, one run after the other
+([`scripts/test-drizzle-lines.sh`](scripts/test-drizzle-lines.sh)): against drizzle-orm 0.45 (the root
+devDependency) and against 1.0 (the workspace package `test-deps/drizzle-1`,
+[`jest.drizzle-1.config.js`](jest.drizzle-1.config.js)). Specs for one line only are named `*.drizzle-045.*` or live
+in `test-deps/drizzle-1/specs`. With `PG_TEST_URL` and `PG_POOLER_URL` set (a Postgres superuser URL and the same
+database through PgBouncer in transaction mode with one server connection per database) no Docker is started; `PG_TEST_IMAGE` selects another Postgres image. `test:consumers` needs network access to the
 npm registry.
 
 ## License

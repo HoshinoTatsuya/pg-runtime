@@ -7,16 +7,36 @@ a **patch** bump never does. Every breaking release has a "Migration" subsection
 
 ## [0.10.0] - 2026-11-29
 
+### Added
+
+- drizzle-orm 1.0 support: the peer range is `>=0.45.2 <0.46 || >=1.0.0-rc.6 <2`. The behaviour is the same on
+  both lines; the one place that differs (0.45 keeps the relational schema in `session.schema`, 1.0 keeps the
+  relations config in `session.relations`, and its transaction constructor takes a fifth argument) is a single
+  internal adapter typed from the installed drizzle-orm, without casts to `any`. A database not built by
+  `drizzle(...)` now gets the defaults of the installed line (a fresh `drizzle({ client: pool })`) instead of
+  defaults written for 0.45.
+- `pnpm test` runs the suite twice, one run after the other, each through jest-groups: against drizzle-orm 0.45.2
+  and against 1.0.0-rc.6 (the workspace package `test-deps/drizzle-1`, `jest.drizzle-1.config.js`);
+  `pnpm typecheck` also checks the sources, specs and examples against 1.0 (`tsconfig.drizzle-1.json`).
+- `src/drizzle-own-transaction.db.spec.ts`: drizzle's own `db.transaction` on each line, defect by defect, the
+  evidence behind the new "Why not db.transaction?" table in the README.
+- README: a first screen (the problem in one sentence, install, a 15-line example from
+  `examples/replace-db-transaction.ts`, "Why not X?" with a per-line table and upstream links, "What it does"),
+  a requirements table for both drizzle-orm lines, a contents list; the reference material is unchanged below it.
+
 ### Changed
 
 - **(breaking)** All error messages, log lines, warnings, code comments and test names are now in English
   (they used to be in Russian). Anyone who matched message text must update the match, or better, match on the
   error class, `code` and fields, as the README recommends. Behaviour and the API are unchanged.
+- The examples and messages use `drizzle({ client: pool })`: drizzle-orm 1.0 reads the pool only from that form,
+  and `drizzle(pool)` there builds a separate pool from default settings.
 
 ### Migration
 
 - Replace matches on Russian message fragments with the English text, or switch them to `instanceof` checks and
   error fields.
+- On drizzle-orm 1.0, build the database with `drizzle({ client: pool })`, not `drizzle(pool)`.
 
 ## [0.9.1] - 2026-11-21
 

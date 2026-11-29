@@ -1,8 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
-import { type ExtractTablesWithRelations, relations, sql } from 'drizzle-orm';
-import { drizzle, type NodePgTransaction } from 'drizzle-orm/node-postgres';
-import { integer, pgTable, text } from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { Client, Pool, type PoolClient } from 'pg';
 
 import { CommitOutcomeUnknownError } from './commit-outcome-unknown.error';
@@ -20,22 +19,6 @@ import { TransactionRetryAbortedError } from './transaction-retry-aborted.error'
 
 const adminUrl = process.env.PG_TEST_URL;
 const describeDb = adminUrl ? describe : describe.skip;
-
-/**
- * A schema for relational queries: the `fullName` column without an explicit name: its
- * name in the database comes only from the database `casing: 'snake_case'` (`full_name`).
- */
-const authors = pgTable('tkf_authors', { id: integer('id').primaryKey(), fullName: text() });
-const books = pgTable('tkf_books', { id: integer('id').primaryKey(), authorId: integer('author_id') });
-const authorsRelations = relations(authors, ({ many }) => ({ books: many(books) }));
-const booksRelations = relations(books, ({ one }) => ({
-  author: one(authors, { fields: [books.authorId], references: [authors.id] }),
-}));
-const relationalSchema = { authors, books, authorsRelations, booksRelations };
-type RelationalTransaction = NodePgTransaction<
-  typeof relationalSchema,
-  ExtractTablesWithRelations<typeof relationalSchema>
->;
 
 /** A separate database of the suite: created from the superuser address PG_TEST_URL. */
 const createDatabase = async (): Promise<{ url: string; drop(): Promise<void> }> => {
@@ -73,10 +56,6 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     await client.connect();
     try {
       await client.query('CREATE TABLE tkf (name text PRIMARY KEY)');
-      await client.query('CREATE TABLE tkf_authors (id integer PRIMARY KEY, full_name text)');
-      await client.query('CREATE TABLE tkf_books (id integer PRIMARY KEY, author_id integer)');
-      await client.query("INSERT INTO tkf_authors VALUES (1, 'author')");
-      await client.query('INSERT INTO tkf_books VALUES (10, 1)');
     } finally {
       await client.end();
     }
@@ -125,7 +104,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
   it('success: the changes are committed, the connection went back to the pool', async () => {
     const pool = poolFailing({});
     try {
-      await transactionKeepingFailure(drizzle(pool), async (tx) => {
+      await transactionKeepingFailure(drizzle({ client: pool }), async (tx) => {
         await tx.execute(sql`INSERT INTO tkf VALUES ('commit.ok')`);
       });
       expect(await names(pool, 'commit.%')).toEqual(['commit.ok']);
@@ -140,7 +119,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const failure = new Error('failure inside the transaction');
     try {
       await expect(
-        transactionKeepingFailure(drizzle(pool), async (tx) => {
+        transactionKeepingFailure(drizzle({ client: pool }), async (tx) => {
           await tx.execute(sql`INSERT INTO tkf VALUES ('rollback.x')`);
           throw failure;
         }),
@@ -157,9 +136,9 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const seen: string[] = [];
     const pool = poolFailing({ begin: beginFailure }, seen);
     try {
-      await expect(transactionKeepingFailure(drizzle(pool), async () => 'not reached')).rejects.toBe(
-        beginFailure,
-      );
+      await expect(
+        transactionKeepingFailure(drizzle({ client: pool }), async () => 'not reached'),
+      ).rejects.toBe(beginFailure);
       expect(checkedOut(pool)).toBe(0);
       // The transaction did not start: there is nothing to send ROLLBACK into, the connection is destroyed.
       expect(seen.filter((text) => text === 'rollback')).toEqual([]);
@@ -167,7 +146,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       await expect(
         withinSeconds(
           5,
-          transactionKeepingFailure(drizzle(pool), async () => 'not reached'),
+          transactionKeepingFailure(drizzle({ client: pool }), async () => 'not reached'),
         ),
       ).rejects.toBe(beginFailure);
     } finally {
@@ -186,7 +165,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     try {
       // There is no server answer to COMMIT, and the rollback did not confirm an open
       // transaction: COMMIT may have been executed, so "failed" would be a lie.
-      const outcome = await transactionKeepingFailure(drizzle(pool), async (tx) => {
+      const outcome = await transactionKeepingFailure(drizzle({ client: pool }), async (tx) => {
         await tx.execute(sql`select 1`);
       }).catch((error: unknown) => error);
       expect(outcome).toBeInstanceOf(CommitOutcomeUnknownError);
@@ -211,7 +190,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     });
     try {
       await expect(
-        transactionKeepingFailure(drizzle(pool), async (tx) => {
+        transactionKeepingFailure(drizzle({ client: pool }), async (tx) => {
           await tx.execute(sql`INSERT INTO tkf VALUES ('commitfail.x')`);
         }),
       ).rejects.toBe(commitFailure);
@@ -237,12 +216,12 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       connection = client;
     });
     try {
-      await transactionKeepingFailure(drizzle(pool), async () => undefined);
+      await transactionKeepingFailure(drizzle({ client: pool }), async () => undefined);
       const notices = connection?.listenerCount('notice');
       const errors = connection?.listenerCount('error');
       for (let index = 0; index < 5; index += 1) {
-        await transactionKeepingFailure(drizzle(pool), async () => undefined);
-        await transactionKeepingFailure(drizzle(pool), async () => {
+        await transactionKeepingFailure(drizzle({ client: pool }), async () => undefined);
+        await transactionKeepingFailure(drizzle({ client: pool }), async () => {
           throw new Error('rollback');
         }).catch(() => undefined);
       }
@@ -259,7 +238,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const pool = poolFailing({ rollback: new Error('rollback failed') });
     try {
       await expect(
-        transactionKeepingFailure(drizzle(pool), async () => {
+        transactionKeepingFailure(drizzle({ client: pool }), async () => {
           throw workFailure;
         }),
       ).rejects.toBe(workFailure);
@@ -280,7 +259,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const failure = new Error('failure after the nested one');
     try {
       await expect(
-        transactionKeepingFailure(drizzle(pool), async (tx) => {
+        transactionKeepingFailure(drizzle({ client: pool }), async (tx) => {
           await tx.execute(sql`INSERT INTO tkf VALUES ('nested-outer.before')`);
           await tx.transaction(async (nested) => {
             await nested.execute(sql`INSERT INTO tkf VALUES ('nested-outer.inner')`);
@@ -298,7 +277,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
   it('a failure INSIDE the nested one, caught by the work, rolls back only it', async () => {
     const pool = poolFailing({});
     try {
-      await transactionKeepingFailure(drizzle(pool), async (tx) => {
+      await transactionKeepingFailure(drizzle({ client: pool }), async (tx) => {
         await tx.execute(sql`INSERT INTO tkf VALUES ('nested-inner.before')`);
         await tx
           .transaction(async (nested) => {
@@ -324,13 +303,13 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const failure = new Error('failure after raw SQL');
     try {
       await expect(
-        transactionKeepingFailure(drizzle(pool), async (tx, client) => {
+        transactionKeepingFailure(drizzle({ client: pool }), async (tx, client) => {
           await client.query('INSERT INTO tkf VALUES ($1)', ['raw.rolled-back']);
           await tx.execute(sql`INSERT INTO tkf VALUES ('raw.rolled-back-drizzle')`);
           throw failure;
         }),
       ).rejects.toBe(failure);
-      await transactionKeepingFailure(drizzle(pool), async (_tx, client) => {
+      await transactionKeepingFailure(drizzle({ client: pool }), async (_tx, client) => {
         await client.query('INSERT INTO tkf VALUES ($1)', ['raw.committed']);
       });
 
@@ -345,9 +324,9 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const client = new Client({ connectionString: database.url });
     await client.connect();
     try {
-      await expect(transactionKeepingFailure(drizzle(client), async () => 'not reached')).rejects.toThrow(
-        'the database must be over a pg pool',
-      );
+      await expect(
+        transactionKeepingFailure(drizzle({ client: client }), async () => 'not reached'),
+      ).rejects.toThrow('the database must be over a pg pool');
     } finally {
       await client.end();
     }
@@ -357,7 +336,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const seen: string[] = [];
     const pool = poolFailing({}, seen);
     try {
-      const outcome = await transactionKeepingFailure(drizzle(pool), async (tx) => {
+      const outcome = await transactionKeepingFailure(drizzle({ client: pool }), async (tx) => {
         await tx.execute(sql`INSERT INTO tkf VALUES ('swallowed.before')`);
         await tx.execute(sql`select ${'not-a-uuid'}::uuid`).catch(() => undefined);
         return 'the work returned success';
@@ -385,7 +364,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const wrapped: Array<[string, unknown]> = [];
     try {
       await expect(
-        transactionKeepingFailure(drizzle(pool), async () => 'not reached', {
+        transactionKeepingFailure(drizzle({ client: pool }), async () => 'not reached', {
           wrapFailure: (stage, error) => {
             wrapped.push([stage, error]);
             return new Error(`[${stage}] ${(error as Error).message}`);
@@ -406,7 +385,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const pool = poolFailing({});
     try {
       const inside = await transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (_tx, client) => [
           await setting(client, 'transaction_isolation'),
           await setting(client, 'transaction_read_only'),
@@ -417,7 +396,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       expect(inside).toEqual(['serializable', 'on', 'on']);
       await expect(
         transactionKeepingFailure(
-          drizzle(pool),
+          drizzle({ client: pool }),
           async (tx) => {
             await tx.execute(sql`INSERT INTO tkf VALUES ('readonly.x')`);
           },
@@ -425,7 +404,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
         ),
       ).rejects.toMatchObject({ cause: { code: '25006' } });
       // By default, as before: the server level, writes allowed.
-      const byDefault = await transactionKeepingFailure(drizzle(pool), async (_tx, client) => [
+      const byDefault = await transactionKeepingFailure(drizzle({ client: pool }), async (_tx, client) => [
         await setting(client, 'transaction_isolation'),
         await setting(client, 'transaction_read_only'),
       ]);
@@ -440,7 +419,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const pool = poolFailing({}, seen);
     try {
       const inside = await transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (_tx, client) => [
           await setting(client, 'lock_timeout'),
           await setting(client, 'statement_timeout'),
@@ -452,7 +431,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       // The cost of the timeouts is one database round trip, not one per setting.
       expect(seen.filter((text) => text.includes('set_config'))).toHaveLength(1);
       // max=1: the same connection. A SET without LOCAL would go to the next caller.
-      const after = await transactionKeepingFailure(drizzle(pool), async (_tx, client) => [
+      const after = await transactionKeepingFailure(drizzle({ client: pool }), async (_tx, client) => [
         await setting(client, 'lock_timeout'),
         await setting(client, 'statement_timeout'),
         await setting(client, 'idle_in_transaction_session_timeout'),
@@ -460,7 +439,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       expect(after).toEqual(['0', '0', '0']);
       await expect(
         transactionKeepingFailure(
-          drizzle(pool),
+          drizzle({ client: pool }),
           async (_tx, client) => {
             await client.query('SELECT pg_sleep(2)');
           },
@@ -477,7 +456,9 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const pool = poolFailing({}, seen);
     try {
       await expect(
-        transactionKeepingFailure(drizzle(pool), async () => 'not reached', { lockTimeoutMs: value }),
+        transactionKeepingFailure(drizzle({ client: pool }), async () => 'not reached', {
+          lockTimeoutMs: value,
+        }),
       ).rejects.toThrow('lockTimeoutMs');
       expect(seen).toEqual([]);
     } finally {
@@ -496,7 +477,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       const pool = poolFailing({}, seen);
       try {
         await expect(
-          transactionKeepingFailure(drizzle(pool), async () => 'not reached', { [name]: value }),
+          transactionKeepingFailure(drizzle({ client: pool }), async () => 'not reached', { [name]: value }),
         ).rejects.toThrow(`${name} must be no more than ${POSTGRES_LIMIT.MAX_TIMEOUT_MS}`);
         expect(seen).toEqual([]);
       } finally {
@@ -509,7 +490,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const pool = poolFailing({});
     try {
       const inside = await transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (_tx, client) => setting(client, 'lock_timeout'),
         { lockTimeoutMs: POSTGRES_LIMIT.MAX_TIMEOUT_MS },
       );
@@ -536,12 +517,14 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
         }
         return 'ok';
       };
-      await expect(transactionKeepingFailure(drizzle(pool), work)).rejects.toMatchObject({ code: '40001' });
+      await expect(transactionKeepingFailure(drizzle({ client: pool }), work)).rejects.toMatchObject({
+        code: '40001',
+      });
       expect(attempts).toBe(1);
 
       attempts = 0;
       await expect(
-        transactionKeepingFailure(drizzle(pool), work, { retry: { attempts: 3, backoffMs: 5 } }),
+        transactionKeepingFailure(drizzle({ client: pool }), work, { retry: { attempts: 3, backoffMs: 5 } }),
       ).resolves.toBe('ok');
       expect(attempts).toBe(2);
       // The first attempt is rolled back entirely, only the second one is committed.
@@ -558,7 +541,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       let attempts = 0;
       await expect(
         transactionKeepingFailure(
-          drizzle(pool),
+          drizzle({ client: pool }),
           async (_tx, client) => {
             attempts += 1;
             await failSerialization(client);
@@ -572,7 +555,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       const unique = Object.assign(new Error('duplicate'), { code: '23505' });
       await expect(
         transactionKeepingFailure(
-          drizzle(pool),
+          drizzle({ client: pool }),
           async () => {
             attempts += 1;
             throw unique;
@@ -592,7 +575,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       let attempts = 0;
       await expect(
         transactionKeepingFailure(
-          drizzle(pool),
+          drizzle({ client: pool }),
           async (_tx, client) => {
             attempts += 1;
             if (attempts === 1) {
@@ -619,7 +602,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       const pool = poolFailing({}, seen);
       try {
         await expect(
-          transactionKeepingFailure(drizzle(pool), async (_tx, client) => {
+          transactionKeepingFailure(drizzle({ client: pool }), async (_tx, client) => {
             await client.query('INSERT INTO tkf VALUES ($1)', [`manual.${command}`]);
             await client.query(command);
             await client.query('INSERT INTO tkf VALUES ($1)', [`manual.${command}.after`]);
@@ -658,39 +641,6 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
   });
 
   /**
-   * The transaction was built with `new PgDialect()` and schema `undefined`: `tx.query`
-   * was empty (TypeError on `tx.query.authors`), the nested one's too, the database `casing`
-   * was lost (the query went to the "fullName" column), the database logger was silent.
-   * drizzle `db.transaction` takes all of this from the database session, and so does the package.
-   */
-  it('the transaction inherits the database schema, casing and logger: tx.query.* and the nested one work', async () => {
-    const pool = poolFailing({});
-    const logged: string[] = [];
-    const db = drizzle(pool, {
-      schema: relationalSchema,
-      casing: 'snake_case',
-      logger: { logQuery: (query) => logged.push(query) },
-    });
-    try {
-      const [withBooks, nestedRows, selected] = await transactionKeepingFailure(
-        db,
-        async (tx: RelationalTransaction) => [
-          await tx.query.authors.findMany({ with: { books: true } }),
-          await tx.transaction(async (nested) => nested.query.authors.findMany()),
-          await tx.select({ name: authors.fullName }).from(authors),
-        ],
-      );
-      expect(withBooks).toEqual([{ id: 1, fullName: 'author', books: [{ id: 10, authorId: 1 }] }]);
-      expect(nestedRows).toEqual([{ id: 1, fullName: 'author' }]);
-      expect(selected).toEqual([{ name: 'author' }]);
-      expect(logged.some((query) => query.includes('"full_name"'))).toBe(true);
-      expect(checkedOut(pool)).toBe(0);
-    } finally {
-      await release(pool);
-    }
-  });
-
-  /**
    * `client.release()` inside the work handed the connection to the pool in the middle of the
    * transaction: the next `pool.connect()` got it with an open transaction,
    * and the release in finally failed with "already released" instead of the work result.
@@ -698,7 +648,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
   it('client.release() inside the work: refused, the connection stays with the transaction', async () => {
     const pool = poolFailing({});
     try {
-      const outcome = await transactionKeepingFailure(drizzle(pool), async (_tx, client) => {
+      const outcome = await transactionKeepingFailure(drizzle({ client: pool }), async (_tx, client) => {
         await client.query('INSERT INTO tkf VALUES ($1)', ['release.inside']);
         const failure = (() => {
           try {
@@ -726,7 +676,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const pool = poolFailing({});
     try {
       let kept: PoolClient | undefined;
-      await transactionKeepingFailure(drizzle(pool), async (_tx, client) => {
+      await transactionKeepingFailure(drizzle({ client: pool }), async (_tx, client) => {
         kept = client;
       });
       const failure = await Promise.resolve()
@@ -745,7 +695,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     try {
       const seen: string[] = [];
       let kept: PoolClient | undefined;
-      await transactionKeepingFailure(drizzle(pool), async (tx, client) => {
+      await transactionKeepingFailure(drizzle({ client: pool }), async (tx, client) => {
         kept = client;
         const original = client.query.bind(client);
         const spy = jest.spyOn(client, 'query').mockImplementation(((config: unknown, values?: unknown) => {
@@ -776,7 +726,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const pool = poolFailing({});
     try {
       let kept: { execute(query: ReturnType<typeof sql>): Promise<unknown> } | undefined;
-      await transactionKeepingFailure(drizzle(pool), async (tx) => {
+      await transactionKeepingFailure(drizzle({ client: pool }), async (tx) => {
         kept = tx;
       });
       const failure = await Promise.resolve()
@@ -796,7 +746,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const pool = poolFailing({});
     try {
       let late: Promise<unknown> | undefined;
-      await transactionKeepingFailure(drizzle(pool), async (tx) => {
+      await transactionKeepingFailure(drizzle({ client: pool }), async (tx) => {
         // The work "forgot" await: the query starts in the next macrotask, when
         // the work has already returned and COMMIT went into the connection queue.
         late = new Promise((resolve) => setImmediate(resolve)).then(() =>
@@ -822,7 +772,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const work = jest.fn(async () => 'not reached');
     try {
       await expect(
-        transactionKeepingFailure(drizzle(pool), work, { signal: controller.signal }),
+        transactionKeepingFailure(drizzle({ client: pool }), work, { signal: controller.signal }),
       ).rejects.toBe(reason);
       expect(work).not.toHaveBeenCalled();
       expect(seen).toEqual([]);
@@ -839,7 +789,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     let attempts = 0;
     try {
       const pending = transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (_tx, client) => {
           attempts += 1;
           if (attempts === 1) {
@@ -873,7 +823,10 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     try {
       setTimeout(() => controller.abort(reason), 100);
       await expect(
-        withinSeconds(5, transactionKeepingFailure(drizzle(pool), work, { signal: controller.signal })),
+        withinSeconds(
+          5,
+          transactionKeepingFailure(drizzle({ client: pool }), work, { signal: controller.signal }),
+        ),
       ).rejects.toBe(reason);
       expect(work).not.toHaveBeenCalled();
       held.release();
@@ -883,7 +836,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       await expect(
         withinSeconds(
           5,
-          transactionKeepingFailure(drizzle(pool), async () => 'pool alive'),
+          transactionKeepingFailure(drizzle({ client: pool }), async () => 'pool alive'),
         ),
       ).resolves.toBe('pool alive');
     } finally {
@@ -901,7 +854,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const pool = poolFailing({});
     try {
       const inside = await transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (_tx, client) => [
           await setting(client, 'transaction_isolation'),
           await setting(client, 'transaction_deferrable'),
@@ -927,7 +880,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       let attempts = 0;
       const timer = setTimeout(() => controller.abort(reason), 300);
       const outcome = await transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (_tx, client) => {
           attempts += 1;
           await failSerialization(client);
@@ -956,7 +909,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       // By default 55P03 is not retried: refused on the first attempt.
       let plain = 0;
       const once = await transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (tx) => {
           plain += 1;
           await touch(tx);
@@ -969,7 +922,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       const events: Array<[number, boolean]> = [];
       let attempts = 0;
       await transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (tx) => {
           attempts += 1;
           if (attempts === 2) {
@@ -1010,7 +963,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     try {
       let ran = 0;
       await transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async () => {
           ran += 1;
         },
@@ -1024,7 +977,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
         let tries = 0;
         await expect(
           transactionKeepingFailure(
-            drizzle(pool2),
+            drizzle({ client: pool2 }),
             async () => {
               tries += 1;
             },
@@ -1053,7 +1006,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       let attempts = 0;
       const custom = new Error('a transient foreign key failure');
       const result = await transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async () => {
           attempts += 1;
           if (attempts < 3) {
@@ -1066,10 +1019,12 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       expect([result, attempts]).toEqual(['third', 3]);
       const before = { total: pool.totalCount, idle: pool.idleCount };
       await expect(
-        transactionKeepingFailure(drizzle(pool), async () => 'x', { retry: { attempts: 2, on: [] } }),
+        transactionKeepingFailure(drizzle({ client: pool }), async () => 'x', {
+          retry: { attempts: 2, on: [] },
+        }),
       ).rejects.toThrow('nothing to retry');
       await expect(
-        transactionKeepingFailure(drizzle(pool), async () => 'x', {
+        transactionKeepingFailure(drizzle({ client: pool }), async () => 'x', {
           retry: { attempts: 2, on: ['typo' as never] },
         }),
       ).rejects.toThrow('unknown reasons typo');
@@ -1085,7 +1040,7 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       const waits: number[] = [];
       let attempts = 0;
       const result = await transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (_tx, client) => {
           attempts += 1;
           if (attempts === 1) {

@@ -37,7 +37,7 @@ describeDb('transaction option callbacks throw [requires PG_TEST_URL]', () => {
     const failure = await withinSeconds(
       5,
       transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async () => {
           throw workError;
         },
@@ -74,7 +74,7 @@ describeDb('transaction option callbacks throw [requires PG_TEST_URL]', () => {
       const wrapFailure = (): never => {
         throw callbackError;
       };
-      const db = drizzle(pool);
+      const db = drizzle({ client: pool });
       const run = (): Promise<unknown> =>
         nested
           ? transactionKeepingFailure(db, () =>

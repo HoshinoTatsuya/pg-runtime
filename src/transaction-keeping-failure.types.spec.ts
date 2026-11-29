@@ -1,5 +1,4 @@
-import type { ExtractTablesWithRelations } from 'drizzle-orm';
-import type { NodePgDatabase, NodePgTransaction } from 'drizzle-orm/node-postgres';
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { integer, pgTable } from 'drizzle-orm/pg-core';
 import type { Pool } from 'pg';
 
@@ -11,11 +10,13 @@ import { transactionKeepingFailure } from './transaction-keeping-failure';
  */
 describe('transactionKeepingFailure: types', () => {
   type AppDatabase = NodePgDatabase & { $client: Pool };
-  /** The transaction type declared by the PROJECT (the consumer `AppTransaction`). */
-  type AppTransaction = NodePgTransaction<
-    Record<string, never>,
-    ExtractTablesWithRelations<Record<string, never>>
-  >;
+  /**
+   * The transaction type declared by the PROJECT (the consumer `AppTransaction`), taken from its
+   * database's `transaction`: the same declaration compiles on drizzle-orm 0.45 and 1.0, whose
+   * transaction classes take different type parameters. The explicit class of each line is
+   * annotated in the drizzle-relations specs of that line.
+   */
+  type AppTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0];
 
   it('work with the project transaction is accepted, the work result is the call result', () => {
     const call = (db: AppDatabase): Promise<number> =>

@@ -46,7 +46,7 @@ describeDb('withTenant and localSettings under RLS [requires PG_TEST_URL]', () =
   });
 
   const visible = (tenant?: string) =>
-    transactionKeepingFailure(drizzle(pool), async (tx) => {
+    transactionKeepingFailure(drizzle({ client: pool }), async (tx) => {
       if (tenant !== undefined) {
         await withTenant(tx, tenant);
       }
@@ -86,7 +86,7 @@ describeDb('withTenant and localSettings under RLS [requires PG_TEST_URL]', () =
       });
     });
     const rows = await transactionKeepingFailure(
-      drizzle(pool),
+      drizzle({ client: pool }),
       async (tx) => (await tx.execute<{ body: string }>(sql`SELECT body FROM notes ORDER BY body`)).rows,
       { localSettings: { 'app.tenant_id': 'a' }, lockTimeoutMs: 1_000 },
     );
@@ -101,16 +101,18 @@ describeDb('withTenant and localSettings under RLS [requires PG_TEST_URL]', () =
     await expect(visible('')).rejects.toThrow('the tenant identifier is empty');
     await expect(visible('  ')).rejects.toThrow('the tenant identifier is empty');
     await expect(
-      transactionKeepingFailure(drizzle(pool), async (tx) => withTenant(tx, 'a', 'tenant_id')),
+      transactionKeepingFailure(drizzle({ client: pool }), async (tx) => withTenant(tx, 'a', 'tenant_id')),
     ).rejects.toThrow('must look like prefix.name');
   });
 
   it('localSettings with an invalid name or a repeated timeout: refused before connecting', async () => {
     await expect(
-      transactionKeepingFailure(drizzle(pool), async () => 'x', { localSettings: { 'a b': '1' } }),
+      transactionKeepingFailure(drizzle({ client: pool }), async () => 'x', {
+        localSettings: { 'a b': '1' },
+      }),
     ).rejects.toThrow('invalid setting name "a b"');
     await expect(
-      transactionKeepingFailure(drizzle(pool), async () => 'x', {
+      transactionKeepingFailure(drizzle({ client: pool }), async () => 'x', {
         lockTimeoutMs: 100,
         localSettings: { lock_timeout: '5s' },
       }),

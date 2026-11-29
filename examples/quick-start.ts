@@ -12,7 +12,7 @@ export const orders = pgTable('orders', {
 export function createDb(connectionString: string) {
   // query_timeout is the only ceiling on BEGIN/COMMIT on a frozen network: always set it.
   const pool = new Pool({ connectionString, max: 10, query_timeout: 10_000 });
-  return { pool, db: drizzle(pool) };
+  return { pool, db: drizzle({ client: pool }) };
 }
 
 type Db = ReturnType<typeof createDb>['db'];

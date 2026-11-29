@@ -108,7 +108,7 @@ describeDb('transactionKeepingFailure: edge cases [requires PG_TEST_URL]', () =>
       const failure = await withinSeconds(
         10,
         transactionKeepingFailure(
-          drizzle(pool),
+          drizzle({ client: pool }),
           async (_tx, client) => {
             calls += 1;
             await client.query('INSERT INTO edge VALUES ($1)', [`${tag}.${calls}`]);
@@ -137,7 +137,7 @@ describeDb('transactionKeepingFailure: edge cases [requires PG_TEST_URL]', () =>
     const pool = newPool();
     const failure = await withinSeconds(
       5,
-      transactionKeepingFailure(drizzle(pool), async (tx, client) => {
+      transactionKeepingFailure(drizzle({ client: pool }), async (tx, client) => {
         await tx.execute(sql`INSERT INTO edge VALUES ('end.x')`);
         await client.end();
       }),
@@ -150,8 +150,8 @@ describeDb('transactionKeepingFailure: edge cases [requires PG_TEST_URL]', () =>
 
   it('under a savepoint, transactionPooler: true without it on the outer one: refused; set on the outer one: the protection works', async () => {
     const pool = newPool();
-    const refused = await transactionKeepingFailure(drizzle(pool), () =>
-      transactionKeepingFailure(drizzle(pool), async () => 'nested', {
+    const refused = await transactionKeepingFailure(drizzle({ client: pool }), () =>
+      transactionKeepingFailure(drizzle({ client: pool }), async () => 'nested', {
         nested: NESTED_TRANSACTION.savepoint,
         transactionPooler: true,
       }),
@@ -159,10 +159,10 @@ describeDb('transactionKeepingFailure: edge cases [requires PG_TEST_URL]', () =>
     expect((refused as Error).message).toContain('transactionPooler: true under a savepoint');
     // The counterpart: the outer one is protected: the nested one with the same flag passes, and the filter rejects SET in it.
     const guarded = await transactionKeepingFailure(
-      drizzle(pool),
+      drizzle({ client: pool }),
       () =>
         transactionKeepingFailure(
-          drizzle(pool),
+          drizzle({ client: pool }),
           async (_tx, client: PoolClient) => {
             await client.query('SET work_mem = 1024');
           },
@@ -179,9 +179,9 @@ describeDb('transactionKeepingFailure: edge cases [requires PG_TEST_URL]', () =>
     const outer = recorder();
     const inner = recorder();
     await transactionKeepingFailure(
-      drizzle(pool),
+      drizzle({ client: pool }),
       () =>
-        transactionKeepingFailure(drizzle(pool), async () => 'x', {
+        transactionKeepingFailure(drizzle({ client: pool }), async () => 'x', {
           nested: NESTED_TRANSACTION.savepoint,
           observer: inner.observer,
         }),
@@ -193,7 +193,7 @@ describeDb('transactionKeepingFailure: edge cases [requires PG_TEST_URL]', () =>
   it('a baseline the cleanup cannot restore (a temporary table from connect): refused at the work stage: ROLLBACK, no destruction and no retry as a break', async () => {
     const pool = newPool(['CREATE TEMP TABLE conn_tmp (x int)']);
     const { events, observer } = recorder();
-    const failure = await transactionKeepingFailure(drizzle(pool), async () => 'not reached', {
+    const failure = await transactionKeepingFailure(drizzle({ client: pool }), async () => 'not reached', {
       resetSession: true,
       retry: { attempts: 3, on: [RETRY_REASON.connectionBeforeWork], backoffMs: 1 },
       observer,
@@ -219,7 +219,7 @@ describeDb('transactionKeepingFailure: edge cases [requires PG_TEST_URL]', () =>
     });
     const { events, observer } = recorder();
     const failure = await transactionKeepingFailure(
-      drizzle(pool),
+      drizzle({ client: pool }),
       async (tx) => {
         await tx.execute(sql`INSERT INTO edge VALUES ('reset.x')`);
       },
@@ -236,13 +236,13 @@ describeDb('transactionKeepingFailure: edge cases [requires PG_TEST_URL]', () =>
     url.password = 'p';
     const pool = newPool([], url.toString());
     const currentUser = async (): Promise<string> =>
-      transactionKeepingFailure(drizzle(pool), async (_tx, client) => {
+      transactionKeepingFailure(drizzle({ client: pool }), async (_tx, client) => {
         return (await client.query<{ u: string }>('SELECT current_user::text AS u')).rows[0]?.u as string;
       });
     // Control: a fresh session runs under the role from ALTER ROLE, not under the logged-in one.
     expect(await currentUser()).toBe(group);
     await transactionKeepingFailure(
-      drizzle(pool),
+      drizzle({ client: pool }),
       async (_tx, client) => {
         await client.query("SELECT set_config('role', 'none', false)");
         expect((await client.query<{ u: string }>('SELECT current_user::text AS u')).rows[0]?.u).toBe(login);
@@ -272,7 +272,7 @@ describeDb('transactionKeepingFailure: edge cases [requires PG_TEST_URL]', () =>
       .query("SELECT set_config('a.b', '1', is_local => true)")
       .catch((error: unknown) => error);
     expect((named as { code?: unknown }).code).toBe('42883');
-    const seen = await transactionKeepingFailure(drizzle(pool), async (tx, client) => {
+    const seen = await transactionKeepingFailure(drizzle({ client: pool }), async (tx, client) => {
       await withTenant(tx, 't-7', 'app.context.tenant_id');
       await client.query("SELECT set_config('app.X', '1', true), set_config('app.x', '2', true)");
       return (

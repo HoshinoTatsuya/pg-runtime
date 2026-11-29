@@ -46,7 +46,7 @@ const withLibrary = <T>(
   extra: Record<string, unknown> = {},
 ): Promise<{ value: T } | { error: unknown }> => {
   const options = { ...libraryOptions(transactionPooler), ...extra };
-  return transactionKeepingFailure(drizzle(pool), (_tx, client) => work(client), options).then(
+  return transactionKeepingFailure(drizzle({ client: pool }), (_tx, client) => work(client), options).then(
     (value) => ({ value }),
     (error: unknown) => ({ error }),
   );
@@ -212,7 +212,7 @@ describeDb('resetAppSettings without a pooler [requires PG_TEST_URL]', () => {
   });
 
   const next = async (): Promise<Record<string, unknown> | undefined> =>
-    transactionKeepingFailure(drizzle(pool), async (_tx, client) => {
+    transactionKeepingFailure(drizzle({ client: pool }), async (_tx, client) => {
       const { rows } = await client.query(
         "SELECT current_setting('lib.marker', true) AS marker, current_setting('search_path') AS path",
       );
@@ -274,9 +274,9 @@ describeDb('resetAppSettings without a pooler [requires PG_TEST_URL]', () => {
 
   it('under a savepoint: refused: a reset in the middle of the outer transaction would remove its settings', async () => {
     pool = new Pool({ connectionString: database.url, max: 1 });
-    const outcome = await transactionKeepingFailure(drizzle(pool), async () => {
+    const outcome = await transactionKeepingFailure(drizzle({ client: pool }), async () => {
       const inner = { nested: 'savepoint' as const, resetAppSettings: ['lib.marker'] };
-      return transactionKeepingFailure(drizzle(pool), async () => 'not reached', inner).then(
+      return transactionKeepingFailure(drizzle({ client: pool }), async () => 'not reached', inner).then(
         (value) => ({ value }),
         (error: unknown) => ({ error }),
       );

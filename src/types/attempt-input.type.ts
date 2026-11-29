@@ -7,7 +7,7 @@ import type { TransactionOptions } from './transaction-options.type';
 /** Everything a transaction attempt gets from the checked call. */
 export interface AttemptInput<T, Tx> {
   readonly pool: Pool;
-  readonly source: DrizzleSessionSource | undefined;
+  readonly source: DrizzleSessionSource;
   readonly begin: string;
   readonly settings: readonly [string, string][];
   /** Own settings reset at the end of the work (`resetAppSettings`), checked. */

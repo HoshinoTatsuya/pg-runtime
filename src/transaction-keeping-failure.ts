@@ -8,7 +8,6 @@ import { NESTED_TRANSACTION } from './constants/nested-transaction.constant';
 import { SESSION_BASELINE } from './constants/session-baseline.constant';
 import { TRANSACTION_DEFAULTS } from './constants/transaction-defaults.constant';
 import { TRANSACTION_STAGE } from './constants/transaction-stage.constant';
-import { drizzleSessionOf } from './drizzle-session-of';
 import { isPool } from './is-pool';
 import { isRetryable } from './is-retryable';
 import { localSettings } from './local-settings';
@@ -18,6 +17,7 @@ import { resolveRetry } from './resolve-retry';
 import { retryDelayMs } from './retry-delay-ms';
 import { runAttempt } from './run-attempt';
 import { runSavepoint } from './run-savepoint';
+import { sessionSourceOf } from './session-source-of';
 import { timeoutMs } from './timeout-ms';
 import { TransactionRetryAbortedError } from './transaction-retry-aborted.error';
 import type { AttemptFailure } from './types/attempt-failure.type';
@@ -30,22 +30,24 @@ import type { TransactionOptions } from './types/transaction-options.type';
  * A transaction on a separate pool connection, after which the ORIGINAL failure
  * is thrown, and the connection is returned to the pool healthy or destroyed.
  *
- * drizzle-orm 0.45.2 `db.transaction` does not fit: it has three defects,
- * checked against a real database (the spec next to this file):
+ * drizzle-orm 0.45 `db.transaction` does not fit: it has three defects (drizzle-orm 1.0
+ * fixes these three), checked against a real database (the spec next to this file):
  *  - BEGIN runs BEFORE the try block: when it fails, the connection never returns
  *    to the pool, and ten such failures hang all database access;
  *  - a COMMIT failure on a broken connection is replaced by a ROLLBACK failure,
  *    so the incident analysis starts from a false cause;
  *  - a connection on which the rollback failed is returned to the pool as healthy.
- * On top of that: a COMMIT the server answered with ROLLBACK is a failure
+ * On top of that, on both lines: a COMMIT the server answered with ROLLBACK is a failure
  * (`CommitRolledBackError`), not a success with an empty database; a break after sending
- * COMMIT is `CommitOutcomeUnknownError` (it may have committed), not "it failed";
- * a server-side session break while the work is waiting is `TransactionConnectionLostError`,
- * not a process crash on `'error'` without a listener.
+ * COMMIT is `CommitOutcomeUnknownError` (it may have committed), not "it failed".
+ * A server-side session break while the work is waiting is `TransactionConnectionLostError`
+ * with the server's cause, not a process crash on `'error'` without a listener (0.45) and not
+ * the "not queryable" failure of the work's next query (1.0).
  *
  * The work gets a Drizzle transaction over the session of this connection: a nested
  * `tx.transaction(...)` becomes a savepoint, not BEGIN/COMMIT inside the
- * outer transaction. The dialect (`casing`), schema (`tx.query.*`, including
+ * outer transaction. The dialect (0.45: `casing`), relational config (0.45 `schema`, 1.0
+ * `relations`: `tx.query.*`, including
  * in a nested one), logger and cache are taken from the caller's database, the same way
  * drizzle's `db.transaction` takes them. Calling `transactionKeepingFailure` inside the
  * work of a transaction of the same pool is refused with `NestedTransactionError` (it would wait for
@@ -72,10 +74,12 @@ export async function transactionKeepingFailure<
   Db extends PoolDatabase = PoolDatabase,
   Tx extends TransactionHandle = TransactionOf<Db>,
 >(db: Db, work: (tx: Tx, client: PoolClient) => Promise<T>, options: TransactionOptions = {}): Promise<T> {
-  // `drizzle(pool)` puts the pool into `$client`; `null`/`undefined` is the same refusal, not a TypeError.
+  // `drizzle({ client: pool })` puts the pool into `$client`; `null`/`undefined` is the same refusal, not a TypeError.
   const pool = (db as { $client?: unknown } | null | undefined)?.$client;
   if (!isPool(pool)) {
-    throw new Error('transactionKeepingFailure: the database must be over a pg pool (drizzle(pool))');
+    throw new Error(
+      'transactionKeepingFailure: the database must be over a pg pool (drizzle({ client: pool }))',
+    );
   }
   const nested = options.nested ?? NESTED_TRANSACTION.refuse;
   if (!Object.values(NESTED_TRANSACTION).includes(nested)) {
@@ -117,7 +121,7 @@ export async function transactionKeepingFailure<
   const retry = resolveRetry(options.retry);
   const rollbackTimeoutMs =
     timeoutMs('rollbackTimeoutMs', options.rollbackTimeoutMs) ?? TRANSACTION_DEFAULTS.ROLLBACK_TIMEOUT_MS;
-  const source = drizzleSessionOf(db);
+  const source = sessionSourceOf(db, pool);
   for (let attempt = 1; ; attempt += 1) {
     const failure: AttemptFailure = { stage: TRANSACTION_STAGE.begin, error: undefined };
     try {

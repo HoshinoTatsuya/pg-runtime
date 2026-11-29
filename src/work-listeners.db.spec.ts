@@ -58,10 +58,10 @@ describeDb('work listeners are removed when the work ends [requires PG_TEST_URL]
     'transactionKeepingFailure: the work %s: its listeners are removed, the package listeners are in place',
     async (_label, fails) => {
       await withPool(async (pool, connection) => {
-        await transactionKeepingFailure(drizzle(pool), async () => undefined);
+        await transactionKeepingFailure(drizzle({ client: pool }), async () => undefined);
         const baseline = counts(connection());
         const heard: string[] = [];
-        await transactionKeepingFailure(drizzle(pool), async (_tx, client) => {
+        await transactionKeepingFailure(drizzle({ client: pool }), async (_tx, client) => {
           leave(client, heard);
           expect(counts(connection())).toEqual(baseline.map((count) => count + 1));
           if (fails) {
@@ -78,10 +78,10 @@ describeDb('work listeners are removed when the work ends [requires PG_TEST_URL]
 
   it('savepoint: the listeners of the nested work are removed at its end, those of the outer one at the end of the outer one', async () => {
     await withPool(async (pool, connection) => {
-      await transactionKeepingFailure(drizzle(pool), async () => undefined);
+      await transactionKeepingFailure(drizzle({ client: pool }), async () => undefined);
       const baseline = counts(connection());
       const heard: string[] = [];
-      const db = drizzle(pool);
+      const db = drizzle({ client: pool });
       await transactionKeepingFailure(db, async (_tx, outer) => {
         outer.on('notice', () => heard.push('outer'));
         await transactionKeepingFailure(

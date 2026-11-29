@@ -38,7 +38,7 @@ describeDb('a nested transactionKeepingFailure call [requires PG_TEST_URL]', () 
     ).rows.map((row) => row.name);
 
   it('by default: refused with NestedTransactionError, not a pool deadlock; the outer one is rolled back', async () => {
-    const db = drizzle(pool);
+    const db = drizzle({ client: pool });
     const outcome = transactionKeepingFailure(db, async (tx) => {
       await tx.execute(sql`INSERT INTO nt VALUES ('refuse.outer')`);
       await transactionKeepingFailure(db, async (inner) => {
@@ -51,14 +51,14 @@ describeDb('a nested transactionKeepingFailure call [requires PG_TEST_URL]', () 
   });
 
   it('nested through another drizzle database over the same pool: also refused', async () => {
-    const outcome = transactionKeepingFailure(drizzle(pool), async () =>
-      transactionKeepingFailure(drizzle(pool), async () => 'inside'),
+    const outcome = transactionKeepingFailure(drizzle({ client: pool }), async () =>
+      transactionKeepingFailure(drizzle({ client: pool }), async () => 'inside'),
     );
     await expect(withinSeconds(5, outcome)).rejects.toBeInstanceOf(NestedTransactionError);
   });
 
   it('savepoint: a failure of the nested one rolls back only it, the outer one commits', async () => {
-    const db = drizzle(pool);
+    const db = drizzle({ client: pool });
     await withinSeconds(
       5,
       transactionKeepingFailure(db, async (tx) => {
@@ -93,7 +93,7 @@ describeDb('a nested transactionKeepingFailure call [requires PG_TEST_URL]', () 
   ])(
     'savepoint: a query of a rolled-back nested transaction that outlived it (a timer), through %s: refused, not a write into the outer one',
     async (_name, path) => {
-      const db = drizzle(pool);
+      const db = drizzle({ client: pool });
       const tag = `spl.${path}`;
       let late: Promise<unknown> | undefined;
       await withinSeconds(
@@ -103,7 +103,7 @@ describeDb('a nested transactionKeepingFailure call [requires PG_TEST_URL]', () 
           await transactionKeepingFailure(
             db,
             async (inner, client) => {
-              late = new Promise((resolve) => setTimeout(resolve, 100)).then(() =>
+              late = new Promise((resolve) => setTimeout(resolve, 100)).then<unknown>(() =>
                 path === 'raw'
                   ? client.query('INSERT INTO nt VALUES ($1)', [`${tag}.late`])
                   : inner.execute(sql`INSERT INTO nt VALUES (${`${tag}.late`})`),
@@ -124,7 +124,7 @@ describeDb('a nested transactionKeepingFailure call [requires PG_TEST_URL]', () 
   );
 
   it('savepoint: nested in nested: their own savepoints, a rollback of the inner one does not touch the middle one', async () => {
-    const db = drizzle(pool);
+    const db = drizzle({ client: pool });
     const nested = { nested: NESTED_TRANSACTION.savepoint } as const;
     await withinSeconds(
       5,
@@ -154,7 +154,7 @@ describeDb('a nested transactionKeepingFailure call [requires PG_TEST_URL]', () 
   });
 
   it('savepoint: a failure of the outer one after the nested one rolls back everything', async () => {
-    const db = drizzle(pool);
+    const db = drizzle({ client: pool });
     const outcome = transactionKeepingFailure(db, async () => {
       await transactionKeepingFailure(
         db,
@@ -170,7 +170,7 @@ describeDb('a nested transactionKeepingFailure call [requires PG_TEST_URL]', () 
   });
 
   it('savepoint with transaction-level options: refused, they belong to the outer one', async () => {
-    const db = drizzle(pool);
+    const db = drizzle({ client: pool });
     const outcome = transactionKeepingFailure(db, async () =>
       transactionKeepingFailure(db, async () => 'inside', {
         nested: NESTED_TRANSACTION.savepoint,
@@ -182,7 +182,7 @@ describeDb('a nested transactionKeepingFailure call [requires PG_TEST_URL]', () 
   });
 
   it('a call that outlived the work (a timer) is no longer nested: its own transaction', async () => {
-    const db = drizzle(pool);
+    const db = drizzle({ client: pool });
     let later: Promise<string> | undefined;
     await withinSeconds(
       5,
@@ -206,8 +206,8 @@ describeDb('a nested transactionKeepingFailure call [requires PG_TEST_URL]', () 
     try {
       await withinSeconds(
         5,
-        transactionKeepingFailure(drizzle(pool), async () => {
-          await transactionKeepingFailure(drizzle(other), async (tx) => {
+        transactionKeepingFailure(drizzle({ client: pool }), async () => {
+          await transactionKeepingFailure(drizzle({ client: other }), async (tx) => {
             await tx.execute(sql`INSERT INTO nt VALUES ('other.pool')`);
           });
         }),
@@ -220,7 +220,7 @@ describeDb('a nested transactionKeepingFailure call [requires PG_TEST_URL]', () 
 
   it('nested with an unknown value: refused before connecting', async () => {
     await expect(
-      transactionKeepingFailure(drizzle(pool), async () => 'x', { nested: 'later' as never }),
+      transactionKeepingFailure(drizzle({ client: pool }), async () => 'x', { nested: 'later' as never }),
     ).rejects.toThrow('nested — refuse | savepoint');
   });
 });

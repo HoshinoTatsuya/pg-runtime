@@ -17,6 +17,8 @@ describeDb('README examples on a real database [requires PG_TEST_URL]', () => {
       'CREATE TABLE orders (id serial PRIMARY KEY, customer text NOT NULL, total integer NOT NULL)',
       "CREATE TABLE invoices (customer_id integer NOT NULL, state text NOT NULL DEFAULT 'draft')",
       'INSERT INTO invoices (customer_id) VALUES (7), (7), (8)',
+      'CREATE TABLE accounts (id integer PRIMARY KEY, balance integer NOT NULL)',
+      'INSERT INTO accounts VALUES (1, 100), (2, 0)',
     ]);
     handle = createDb(database.url);
   });
@@ -42,5 +44,26 @@ describeDb('README examples on a real database [requires PG_TEST_URL]', () => {
       { customer_id: 7, state: 'issued' },
       { customer_id: 8, state: 'draft' },
     ]);
+  });
+
+  it('replace-db-transaction: both updates are committed together, the connection went back to the pool', async () => {
+    // The example builds its pool from DATABASE_URL when it is loaded, as an application module would.
+    process.env.DATABASE_URL = database.url;
+    const example =
+      require('../examples/replace-db-transaction') as typeof import('../examples/replace-db-transaction');
+    try {
+      await example.transfer(1, 2, 30);
+      const { rows } = await example.db.execute<{ id: number; balance: number }>(
+        sql`SELECT id, balance FROM accounts ORDER BY id`,
+      );
+      expect(rows).toEqual([
+        { id: 1, balance: 70 },
+        { id: 2, balance: 30 },
+      ]);
+      expect({ total: example.pool.totalCount, idle: example.pool.idleCount }).toEqual({ total: 1, idle: 1 });
+    } finally {
+      await example.pool.end();
+      delete process.env.DATABASE_URL;
+    }
   });
 });

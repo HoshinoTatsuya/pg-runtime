@@ -1,5 +1,3 @@
-import { NodePgSession, NodePgTransaction } from 'drizzle-orm/node-postgres';
-import { PgDialect } from 'drizzle-orm/pg-core';
 import type { PoolClient } from 'pg';
 
 import { commitFailure } from './commit-failure';
@@ -13,6 +11,7 @@ import { SESSION_PROBE_SQL } from './constants/session-probe.constant';
 import { SESSION_RESET_SQL } from './constants/session-reset.constant';
 import { TRANSACTION_COMMAND } from './constants/transaction-command.constant';
 import { TRANSACTION_STAGE } from './constants/transaction-stage.constant';
+import { drizzleTransaction } from './drizzle-transaction';
 import { guardedClient } from './guarded-client';
 import { ManualTransactionControlError } from './manual-transaction-control.error';
 import { notifyObserver } from './notify-observer';
@@ -133,25 +132,16 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
         settings.flat(),
       );
     }
-    // Like drizzle's `db.transaction`: a session over the connection with the database's dialect, schema
-    // and options, and a transaction with the same schema (a nested one inherits it).
+    // Like drizzle's `db.transaction`: a session over the connection with the database's dialect,
+    // relational config and options (`drizzleTransaction`, the same on drizzle-orm 0.45 and 1.0).
     // The session is built on the GUARDED connection: `tx.*` is the main path of the work's
     // queries, and guarding only the raw client did not cover it.
-    const session = {
-      dialect: source?.dialect ?? new PgDialect(),
-      schema: source?.schema,
-      options: source?.options ?? {},
-    };
-    const transaction = new NodePgTransaction(
-      session.dialect,
-      new NodePgSession(guarded, session.dialect, session.schema, session.options),
-      session.schema,
-    );
+    const transaction = drizzleTransaction(guarded, source, 0);
     const frame: TransactionFrame = {
       pool,
       transaction,
       client: guarded,
-      source: session,
+      source,
       depth: 0,
       transactionPooler: options.transactionPooler === true,
       ended: false,

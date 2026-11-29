@@ -94,11 +94,11 @@ describeDb('advisory locks: failures and connection protection [requires PG_TEST
         };
         const outcome =
           scope === 'session'
-            ? withSessionAdvisoryLock(drizzle(frozen.pool), 'frozen:acquire', work, {
+            ? withSessionAdvisoryLock(drizzle({ client: frozen.pool }), 'frozen:acquire', work, {
                 timeoutMs: 1_000,
                 pollMs: 50,
               })
-            : withAdvisoryLock(drizzle(frozen.pool), 'frozen:acquire', work, {
+            : withAdvisoryLock(drizzle({ client: frozen.pool }), 'frozen:acquire', work, {
                 timeoutMs: 1_000,
                 pollMs: 50,
                 rollbackTimeoutMs: 200,
@@ -121,7 +121,7 @@ describeDb('advisory locks: failures and connection protection [requires PG_TEST
     const frozen = await frozenPool();
     try {
       const outcome = withSessionAdvisoryLock(
-        drizzle(frozen.pool),
+        drizzle({ client: frozen.pool }),
         'frozen:unlock',
         async () => {
           frozen.freeze();
@@ -148,7 +148,7 @@ describeDb('advisory locks: failures and connection protection [requires PG_TEST
         const failure = await withinSeconds(
           5,
           withSessionAdvisoryLock(
-            drizzle(pool),
+            drizzle({ client: pool }),
             'misuse',
             async (client) => {
               (client[method] as () => unknown)();
@@ -172,8 +172,8 @@ describeDb('advisory locks: failures and connection protection [requires PG_TEST
     try {
       const failure = await withinSeconds(
         5,
-        transactionKeepingFailure(drizzle(pool), () =>
-          withSessionAdvisoryLock(drizzle(pool), 'nested', async () => 'x', { timeoutMs: 1_000 }),
+        transactionKeepingFailure(drizzle({ client: pool }), () =>
+          withSessionAdvisoryLock(drizzle({ client: pool }), 'nested', async () => 'x', { timeoutMs: 1_000 }),
         ),
       ).catch((error: unknown) => error);
       expect(failure).toBeInstanceOf(NestedTransactionError);
@@ -193,9 +193,9 @@ describeDb('advisory locks: failures and connection protection [requires PG_TEST
         await withinSeconds(
           5,
           withSessionAdvisoryLock(
-            drizzle(two),
+            drizzle({ client: two }),
             'outer',
-            () => transactionKeepingFailure(drizzle(two), async () => 'inner'),
+            () => transactionKeepingFailure(drizzle({ client: two }), async () => 'inner'),
             { timeoutMs: 1_000 },
           ),
         ),
@@ -203,8 +203,10 @@ describeDb('advisory locks: failures and connection protection [requires PG_TEST
       expect(
         await withinSeconds(
           5,
-          transactionKeepingFailure(drizzle(two), () =>
-            withSessionAdvisoryLock(drizzle(other), 'other-pool', async () => 'ok', { timeoutMs: 1_000 }),
+          transactionKeepingFailure(drizzle({ client: two }), () =>
+            withSessionAdvisoryLock(drizzle({ client: other }), 'other-pool', async () => 'ok', {
+              timeoutMs: 1_000,
+            }),
           ),
         ),
       ).toBe('ok');
@@ -220,7 +222,7 @@ describeDb('advisory locks: failures and connection protection [requires PG_TEST
     const failures: Array<[number, boolean, string]> = [];
     let released = false;
     try {
-      const outcome = withAdvisoryLock(drizzle(pool), 'retry:me', async () => 'taken', {
+      const outcome = withAdvisoryLock(drizzle({ client: pool }), 'retry:me', async () => 'taken', {
         timeoutMs: 150,
         retry: { attempts: 6, on: [RETRY_REASON.lockTimeout], backoffMs: 50 },
         observer: {
@@ -248,7 +250,7 @@ describeDb('advisory locks: failures and connection protection [requires PG_TEST
     const plain = new Pool({ connectionString: database.url, max: 1 });
     try {
       const attempts: number[] = [];
-      const failure = await withAdvisoryLock(drizzle(plain), 'retry:no', async () => 'x', {
+      const failure = await withAdvisoryLock(drizzle({ client: plain }), 'retry:no', async () => 'x', {
         timeoutMs: 100,
         retry: { attempts: 3, backoffMs: 10 },
         observer: { attemptFailed: ({ attempt }) => attempts.push(attempt) },
@@ -266,11 +268,16 @@ describeDb('advisory locks: failures and connection protection [requires PG_TEST
     try {
       const controller = new AbortController();
       const reason = Object.create(null) as object;
-      const outcome = withSessionAdvisoryLock(drizzle(frozen.pool), 'abort:bare', async () => 'x', {
-        timeoutMs: 10_000,
-        pollMs: 50,
-        signal: controller.signal,
-      });
+      const outcome = withSessionAdvisoryLock(
+        drizzle({ client: frozen.pool }),
+        'abort:bare',
+        async () => 'x',
+        {
+          timeoutMs: 10_000,
+          pollMs: 50,
+          signal: controller.signal,
+        },
+      );
       await pause(300);
       frozen.freeze();
       // The next polling query went into the frozen network; the cancellation arrives in the middle of it.
@@ -336,7 +343,7 @@ describeDb('advisory locks: failures and connection protection [requires PG_TEST
       try {
         const failure = await withinSeconds(
           10,
-          withSessionAdvisoryLock(drizzle(pool), `left-open:${tag}`, work, { timeoutMs: 1_000 }),
+          withSessionAdvisoryLock(drizzle({ client: pool }), `left-open:${tag}`, work, { timeoutMs: 1_000 }),
         ).catch((error: unknown) => error);
         expect(failure).toBeInstanceOf(TransactionLeftOpenError);
         expect(((failure as Error).cause as Error | undefined)?.message).toBe(
@@ -393,7 +400,7 @@ describeDb('advisory locks: failures and connection protection [requires PG_TEST
         const failure = await withinSeconds(
           10,
           withSessionAdvisoryLock(
-            drizzle(pool),
+            drizzle({ client: pool }),
             `lost:${String(throws)}`,
             async (client) => {
               const pid = (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]

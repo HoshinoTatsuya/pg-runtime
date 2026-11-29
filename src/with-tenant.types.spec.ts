@@ -1,5 +1,4 @@
-import type { ExtractTablesWithRelations } from 'drizzle-orm';
-import type { NodePgDatabase, NodePgTransaction } from 'drizzle-orm/node-postgres';
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { withTenant } from './with-tenant';
 
@@ -8,10 +7,8 @@ import { withTenant } from './with-tenant';
  * together with the specs); the function bodies are not called.
  */
 describe('withTenant: types', () => {
-  type AppTransaction = NodePgTransaction<
-    Record<string, never>,
-    ExtractTablesWithRelations<Record<string, never>>
-  >;
+  /** drizzle's own transaction type, from the database's `transaction` (the same on 0.45 and 1.0). */
+  type AppTransaction = Parameters<Parameters<NodePgDatabase['transaction']>[0]>[0];
 
   it('a drizzle transaction is accepted', () => {
     const call = (tx: AppTransaction): Promise<void> => withTenant(tx, 't1');

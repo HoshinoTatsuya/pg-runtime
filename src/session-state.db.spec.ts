@@ -31,7 +31,7 @@ describeDb('session state: resetSession and transactionPooler [requires PG_TEST_
   };
 
   const sessionState = (pool: Pool) =>
-    transactionKeepingFailure(drizzle(pool), async (_tx, client) => {
+    transactionKeepingFailure(drizzle({ client: pool }), async (_tx, client) => {
       const { rows } = await client.query<{
         app: string;
         locks: number;
@@ -49,7 +49,7 @@ describeDb('session state: resetSession and transactionPooler [requires PG_TEST_
   it('without resetSession the work state goes to the next owner of the connection', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     try {
-      await transactionKeepingFailure(drizzle(pool), dirty);
+      await transactionKeepingFailure(drizzle({ client: pool }), dirty);
       expect(await sessionState(pool)).toEqual({
         app: 'leaked',
         locks: 1,
@@ -65,10 +65,10 @@ describeDb('session state: resetSession and transactionPooler [requires PG_TEST_
     const pool = new Pool({ connectionString: database.url, max: 1, application_name: 'pool-app' });
     const clean = { app: 'pool-app', locks: 0, temp: null, channels: [] };
     try {
-      await transactionKeepingFailure(drizzle(pool), dirty, { resetSession: true });
+      await transactionKeepingFailure(drizzle({ client: pool }), dirty, { resetSession: true });
       expect(await sessionState(pool)).toEqual(clean);
       await transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (tx, client) => {
           await dirty(tx, client);
           throw new Error('work failure');
@@ -89,7 +89,7 @@ describeDb('session state: resetSession and transactionPooler [requires PG_TEST_
     try {
       for (let round = 0; round < 3; round += 1) {
         const n = await transactionKeepingFailure(
-          drizzle(pool),
+          drizzle({ client: pool }),
           async (_tx, client) => (await client.query<{ n: number }>(named)).rows[0]?.n,
           { resetSession: true },
         );
@@ -126,14 +126,14 @@ describeDb('session state: resetSession and transactionPooler [requires PG_TEST_
     try {
       for (const text of refused) {
         const outcome = await transactionKeepingFailure(
-          drizzle(pool),
+          drizzle({ client: pool }),
           async (_tx, client) => client.query(text),
           { transactionPooler: true },
         ).catch((error: unknown) => error);
         expect([text, outcome instanceof PoolerIncompatibleError]).toEqual([text, true]);
       }
       const named = await transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (_tx, client) => client.query({ name: 'n1', text: 'SELECT 1' }),
         { transactionPooler: true },
       ).catch((error: unknown) => error);
@@ -145,7 +145,7 @@ describeDb('session state: resetSession and transactionPooler [requires PG_TEST_
       );
       // What is compatible passes: SET LOCAL, an xact lock, set_config(…, true).
       const allowed = await transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (_tx, client) => {
           await client.query("SET LOCAL application_name = 'tx'");
           await client.query('SELECT pg_advisory_xact_lock(1)');
@@ -165,7 +165,7 @@ describeDb('session state: resetSession and transactionPooler [requires PG_TEST_
     const pool = new Pool({ connectionString: database.url, max: 1 });
     try {
       await expect(
-        transactionKeepingFailure(drizzle(pool), async () => 'x', {
+        transactionKeepingFailure(drizzle({ client: pool }), async () => 'x', {
           transactionPooler: true,
           resetSession: true,
         }),

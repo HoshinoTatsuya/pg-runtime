@@ -1,9 +1,9 @@
 import { sql } from 'drizzle-orm';
-import { NodePgSession, NodePgTransaction } from 'drizzle-orm/node-postgres';
 import type { PoolClient } from 'pg';
 
 import { OUTER_ONLY_OPTIONS } from './constants/outer-only-options.constant';
 import { TRANSACTION_STAGE } from './constants/transaction-stage.constant';
+import { drizzleTransaction } from './drizzle-transaction';
 import { guardedClient } from './guarded-client';
 import { removeWorkListeners } from './remove-work-listeners';
 import { TransactionCallbackError } from './transaction-callback.error';
@@ -52,13 +52,7 @@ export async function runSavepoint<T, Tx>(
     const name = `sp${depth}`;
     // On top of the outer connection: its guard (release, end, pooler, its end) stays.
     const client = guardedClient(frame.client, () => child.ended, false);
-    const { dialect, schema } = frame.source;
-    const inner = new NodePgTransaction(
-      dialect,
-      new NodePgSession(client, dialect, schema, frame.source.options),
-      schema,
-      depth,
-    );
+    const inner = drizzleTransaction(client, frame.source, depth);
     const child: TransactionFrame = {
       pool: frame.pool,
       transaction: inner,

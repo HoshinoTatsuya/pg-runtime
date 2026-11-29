@@ -8,6 +8,8 @@ module.exports = {
   testEnvironment: 'node',
   roots: ['<rootDir>/src'],
   testMatch: ['**/*.spec.ts'],
+  // Specs for drizzle-orm 0.45 only are `*.drizzle-045.*` here; specs for 1.0 only live in
+  // test-deps/drizzle-1/specs and run in jest.drizzle-1.config.js.
   transform: { '^.+\\.ts$': ['ts-jest', { tsconfig: 'tsconfig.json' }] },
   // README examples import the package by name, like a consumer (src/examples.db.spec.ts).
   moduleNameMapper: { '^@hoshinotatsuya/pg-runtime$': '<rootDir>/src/index.ts' },

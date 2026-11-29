@@ -62,7 +62,7 @@ describeDb('a transaction connection break [requires PG_TEST_URL]', () => {
         try {
           const failure = await withinSeconds(
             10,
-            transactionKeepingFailure(drizzle(pool), async () => 'x', {
+            transactionKeepingFailure(drizzle({ client: pool }), async () => 'x', {
               retry: { attempts: 3, backoffMs: 0, on: [RETRY_REASON.connectionBeforeWork] },
               observer: {
                 attemptFailed: ({ attempt, willRetry, error }) =>
@@ -116,7 +116,7 @@ describeDb('a transaction connection break [requires PG_TEST_URL]', () => {
         const counts: number[] = [];
         const failure = await withinSeconds(
           10,
-          transactionKeepingFailure(drizzle(pool), async (_tx, client) => {
+          transactionKeepingFailure(drizzle({ client: pool }), async (_tx, client) => {
             const own = (): void => undefined;
             client.on('error', own);
             counts.push(client.listenerCount('error'));
@@ -149,7 +149,7 @@ describeDb('a transaction connection break [requires PG_TEST_URL]', () => {
       let late: Promise<unknown> | undefined;
       await withinSeconds(
         5,
-        transactionKeepingFailure(drizzle(pool), async (_tx, client) => {
+        transactionKeepingFailure(drizzle({ client: pool }), async (_tx, client) => {
           const query = client.query as (text: string) => Promise<unknown>;
           late = new Promise((resolve) => setTimeout(resolve, 100)).then(() =>
             query.call(client, "INSERT INTO cf VALUES ('late.ref')"),
@@ -170,7 +170,7 @@ describeDb('a transaction connection break [requires PG_TEST_URL]', () => {
     const destroyed: Array<{ stage: string; code: unknown }> = [];
     try {
       const outcome = transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (tx) => {
           await tx.execute(sql`INSERT INTO cf VALUES ('idle.first')`);
           // Idle longer than the ceiling: the server sends FATAL 25P03 without an active query.
@@ -206,7 +206,7 @@ describeDb('a transaction connection break [requires PG_TEST_URL]', () => {
     const admin = new Client({ connectionString: database.url });
     await admin.connect();
     try {
-      const outcome = transactionKeepingFailure(drizzle(pool), async (tx, client) => {
+      const outcome = transactionKeepingFailure(drizzle({ client: pool }), async (tx, client) => {
         await tx.execute(sql`INSERT INTO cf VALUES ('term.first')`);
         const { rows } = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
         await admin.query('SELECT pg_terminate_backend($1)', [rows[0]?.pid]);
@@ -218,7 +218,7 @@ describeDb('a transaction connection break [requires PG_TEST_URL]', () => {
       expect(failure).toBeInstanceOf(TransactionConnectionLostError);
       expect(((failure as Error).cause as { code?: string }).code).toBe('57P01');
       expect(pool.totalCount).toBe(0);
-      await transactionKeepingFailure(drizzle(pool), async (tx) => {
+      await transactionKeepingFailure(drizzle({ client: pool }), async (tx) => {
         await tx.execute(sql`INSERT INTO cf VALUES ('term.after')`);
       });
       expect(await names(pool, 'term.%')).toEqual(['term.after']);
@@ -238,7 +238,7 @@ describeDb('a transaction connection break [requires PG_TEST_URL]', () => {
     const workFailure = new Error('work failure with a frozen network');
     try {
       const outcome = transactionKeepingFailure(
-        drizzle(pool),
+        drizzle({ client: pool }),
         async (tx) => {
           await tx.execute(sql`INSERT INTO cf VALUES ('frozen.x')`);
           proxy.freeze();
@@ -253,7 +253,7 @@ describeDb('a transaction connection break [requires PG_TEST_URL]', () => {
       // The next transaction gets a new connection and sees that the rollback happened.
       await withinSeconds(
         5,
-        transactionKeepingFailure(drizzle(pool), async (tx) => {
+        transactionKeepingFailure(drizzle({ client: pool }), async (tx) => {
           await tx.execute(sql`INSERT INTO cf VALUES ('frozen.after')`);
         }),
       );
@@ -279,7 +279,7 @@ describeDb('a transaction connection break [requires PG_TEST_URL]', () => {
       };
     });
     try {
-      const outcome = await transactionKeepingFailure(drizzle(pool), async (tx) => {
+      const outcome = await transactionKeepingFailure(drizzle({ client: pool }), async (tx) => {
         await tx.execute(sql`INSERT INTO cf VALUES ('unknown.x')`);
       }).catch((error: unknown) => error);
       expect(outcome).toBeInstanceOf(CommitOutcomeUnknownError);
@@ -294,7 +294,7 @@ describeDb('a transaction connection break [requires PG_TEST_URL]', () => {
   it('the server rejected COMMIT (a deferred constraint): the outcome is known: the refusal itself goes out, connection healthy', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     try {
-      const outcome = await transactionKeepingFailure(drizzle(pool), async (_tx, client) => {
+      const outcome = await transactionKeepingFailure(drizzle({ client: pool }), async (_tx, client) => {
         await client.query('INSERT INTO cf_deferred VALUES (1), (1)');
       }).catch((error: unknown) => error);
       expect(outcome).not.toBeInstanceOf(CommitOutcomeUnknownError);

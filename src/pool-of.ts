@@ -1,7 +1,7 @@
 import { isPool } from './is-pool';
 
 /**
- * The pool from a "pg pool or drizzle over one" argument (`drizzle(pool)` puts the pool into
+ * The pool from a "pg pool or drizzle over one" argument (`drizzle({ client: pool })` puts the pool into
  * `$client`). `null`/`undefined` and anything without a pool give `undefined`, not a
  * TypeError reading `$client`: the caller refuses with its own clear text.
  */

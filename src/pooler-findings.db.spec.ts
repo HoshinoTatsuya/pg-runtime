@@ -46,14 +46,16 @@ describePooler('transactionPooler: holes found on PgBouncer [requires PG_TEST_UR
   };
 
   const attempt = (work: (client: PoolClient) => Promise<unknown>, transactionPooler: boolean) =>
-    transactionKeepingFailure(drizzle(pool), async (_tx, client) => work(client), { transactionPooler }).then(
+    transactionKeepingFailure(drizzle({ client: pool }), async (_tx, client) => work(client), {
+      transactionPooler,
+    }).then(
       () => 'passed',
       (error: unknown) => (error instanceof PoolerIncompatibleError ? 'pooler refusal' : error),
     );
 
   const pid = () =>
     transactionKeepingFailure(
-      drizzle(pool),
+      drizzle({ client: pool }),
       async (_tx, client) =>
         (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]?.pid,
     );

@@ -60,7 +60,7 @@ export async function withSessionAdvisoryLock<T>(
   const pool = poolOf(db);
   if (!isPool(pool)) {
     throw new Error(
-      'withSessionAdvisoryLock: the database must be a pg pool or drizzle over one (drizzle(pool))',
+      'withSessionAdvisoryLock: the database must be a pg pool or drizzle over one (drizzle({ client: pool }))',
     );
   }
   if (options.transactionPooler === true) {
