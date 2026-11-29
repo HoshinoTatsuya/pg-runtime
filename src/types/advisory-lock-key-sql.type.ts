@@ -1,4 +1,4 @@
-/** Ключ advisory-лока для запроса: выражение от `$1`, значение параметра и подпись для сообщений. */
+/** An advisory lock key for a query: an expression of `$1`, the parameter value and a label for messages. */
 export interface AdvisoryLockKeySql {
   readonly expression: string;
   readonly value: string;

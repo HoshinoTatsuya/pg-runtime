@@ -1,13 +1,13 @@
 import { safeText } from './safe-text';
 
 /**
- * Работа `withSessionAdvisoryLock` вернулась (успехом или отказом), оставив на
- * соединении лока открытую транзакцию: `BEGIN` без `COMMIT`/`ROLLBACK` или
- * транзакцию, прерванную отказом запроса. Её изменения НЕ зафиксированы:
- * соединение уничтожено, сервер откатил транзакцию и снял лок вместе с
- * сессией. Без этого соединение ушло бы в пул в состоянии «idle in
- * transaction», и следующий владелец писал бы внутри чужой транзакции.
- * Отказ самой работы, если был, — в `cause`.
+ * The `withSessionAdvisoryLock` work returned (with success or failure), leaving an open
+ * transaction on the lock connection: `BEGIN` without `COMMIT`/`ROLLBACK` or a
+ * transaction aborted by a failed query. Its changes are NOT committed:
+ * the connection is destroyed, the server rolled the transaction back and released the lock together with the
+ * session. Without this, the connection would go to the pool "idle in
+ * transaction", and the next owner would write inside a foreign transaction.
+ * The work's own failure, if any, is in `cause`.
  */
 export class TransactionLeftOpenError extends Error {
   public override readonly name = 'TransactionLeftOpenError';
@@ -17,9 +17,9 @@ export class TransactionLeftOpenError extends Error {
     workError?: unknown,
   ) {
     super(
-      `работа под сессионным advisory-локом ${lock} оставила открытую транзакцию: её изменения не ` +
-        'зафиксированы — соединение уничтожено, сервер откатил транзакцию и снял лок вместе с сессией' +
-        (workError === undefined ? '' : ` (отказ работы: ${safeText(workError)})`),
+      `the work under session advisory lock ${lock} left a transaction open: its changes are not ` +
+        'committed; the connection is destroyed, the server rolled the transaction back and released the lock together with the session' +
+        (workError === undefined ? '' : ` (work failure: ${safeText(workError)})`),
       workError === undefined ? undefined : { cause: workError },
     );
   }

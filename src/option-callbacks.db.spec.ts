@@ -13,11 +13,11 @@ const describeDb = adminUrl ? describe : describe.skip;
 jest.setTimeout(30_000);
 
 /**
- * Колбэки опций (`retry.when`, `wrapFailure`) бросили: наружу — отказ,
- * называющий колбэк, с исходным отказом попытки в `cause`, а не голая ошибка
- * колбэка без того, ЧТО упало; наблюдатель попытки вызван.
+ * The option callbacks (`retry.when`, `wrapFailure`) threw: what goes out is a refusal
+ * naming the callback, with the original attempt failure in `cause`, not a bare error
+ * of the callback without WHAT failed; the attempt observer is called.
  */
-describeDb('колбэки опций транзакции бросают [нужен PG_TEST_URL]', () => {
+describeDb('transaction option callbacks throw [requires PG_TEST_URL]', () => {
   let database: { url: string; drop(): Promise<void> };
   let pool: Pool;
 
@@ -30,9 +30,9 @@ describeDb('колбэки опций транзакции бросают [ну�
     await database?.drop();
   });
 
-  it('retry.when бросил — TransactionCallbackError (retry.when), отказ работы в cause, attemptFailed вызван, соединение исправно', async () => {
-    const workError = new Error('отказ работы');
-    const callbackError = new Error('when сломан');
+  it('retry.when threw: TransactionCallbackError (retry.when), the work failure in cause, attemptFailed called, connection healthy', async () => {
+    const workError = new Error('work failure');
+    const callbackError = new Error('when is broken');
     const failed: Array<[number, boolean, unknown]> = [];
     const failure = await withinSeconds(
       5,
@@ -64,13 +64,13 @@ describeDb('колбэки опций транзакции бросают [ну�
   });
 
   it.each([
-    ['внешняя транзакция', false],
-    ['точка сохранения', true],
+    ['the outer transaction', false],
+    ['a savepoint', true],
   ])(
-    'wrapFailure бросил (%s) — TransactionCallbackError (wrapFailure), отказ работы в cause',
+    'wrapFailure threw (%s): TransactionCallbackError (wrapFailure), the work failure in cause',
     async (_name, nested) => {
-      const workError = new Error('отказ работы');
-      const callbackError = new Error('wrapFailure сломан');
+      const workError = new Error('work failure');
+      const callbackError = new Error('wrapFailure is broken');
       const wrapFailure = (): never => {
         throw callbackError;
       };

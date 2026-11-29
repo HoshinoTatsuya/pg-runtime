@@ -13,8 +13,8 @@ const describeDb = adminUrl ? describe : describe.skip;
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Держатель лока — отдельная сессия, как у второго экземпляра сервиса. */
-describeDb('withAdvisoryLock / withSessionAdvisoryLock [нужен PG_TEST_URL]', () => {
+/** The lock holder is a separate session, like a second instance of a service. */
+describeDb('withAdvisoryLock / withSessionAdvisoryLock [requires PG_TEST_URL]', () => {
   let database: { url: string; drop(): Promise<void> };
   let pool: Pool;
   let holder: Client;
@@ -31,7 +31,7 @@ describeDb('withAdvisoryLock / withSessionAdvisoryLock [нужен PG_TEST_URL]'
     await database?.drop();
   });
 
-  /** Advisory-локи базы по всем сессиям: снятый лок не должен остаться ни у кого. */
+  /** Advisory locks of the database across all sessions: a released lock must not remain with anyone. */
   const advisoryLocks = async (): Promise<number> =>
     (
       await pool.query<{ n: number }>(
@@ -43,7 +43,7 @@ describeDb('withAdvisoryLock / withSessionAdvisoryLock [нужен PG_TEST_URL]'
     ['withAdvisoryLock', 'xact'],
     ['withSessionAdvisoryLock', 'session'],
   ])(
-    '%s: лок занят дольше потолка — AdvisoryLockTimeoutError, работа не запускалась',
+    '%s: the lock is busy longer than the ceiling: AdvisoryLockTimeoutError, the work did not start',
     async (_name, scope) => {
       await holder.query("SELECT pg_advisory_lock(hashtextextended('job:busy', 0))");
       let ran = false;
@@ -69,56 +69,59 @@ describeDb('withAdvisoryLock / withSessionAdvisoryLock [нужен PG_TEST_URL]'
   it.each([
     ['withAdvisoryLock', 'xact'],
     ['withSessionAdvisoryLock', 'session'],
-  ])('%s: параллельные вызовы с одним ключом не пересекаются, лок снят после', async (_name, scope) => {
-    let inside = 0;
-    let peak = 0;
-    const work = async (): Promise<void> => {
-      inside += 1;
-      peak = Math.max(peak, inside);
-      await pause(30);
-      inside -= 1;
-    };
-    await withinSeconds(
-      10,
-      Promise.all(
-        Array.from({ length: 4 }, () =>
-          scope === 'xact'
-            ? withAdvisoryLock(drizzle(pool), 42, work, { timeoutMs: 5_000, pollMs: 5 })
-            : withSessionAdvisoryLock(drizzle(pool), 42, work, { timeoutMs: 5_000, pollMs: 5 }),
+  ])(
+    '%s: parallel calls with one key do not overlap, the lock is released afterwards',
+    async (_name, scope) => {
+      let inside = 0;
+      let peak = 0;
+      const work = async (): Promise<void> => {
+        inside += 1;
+        peak = Math.max(peak, inside);
+        await pause(30);
+        inside -= 1;
+      };
+      await withinSeconds(
+        10,
+        Promise.all(
+          Array.from({ length: 4 }, () =>
+            scope === 'xact'
+              ? withAdvisoryLock(drizzle(pool), 42, work, { timeoutMs: 5_000, pollMs: 5 })
+              : withSessionAdvisoryLock(drizzle(pool), 42, work, { timeoutMs: 5_000, pollMs: 5 }),
+          ),
         ),
-      ),
-    );
-    expect(peak).toBe(1);
-    expect(await advisoryLocks()).toBe(0);
-  });
+      );
+      expect(peak).toBe(1);
+      expect(await advisoryLocks()).toBe(0);
+    },
+  );
 
-  it('xact: работа идёт в транзакции лока — отказ работы откатывает запись и снимает лок', async () => {
+  it('xact: the work runs in the lock transaction: a work failure rolls back the row and releases the lock', async () => {
     await expect(
       withAdvisoryLock(
         drizzle(pool),
         7n,
         async (tx) => {
           await tx.execute(sql`INSERT INTO al VALUES ('xact.rolled')`);
-          throw new Error('отказ под локом');
+          throw new Error('failure under the lock');
         },
         { timeoutMs: 1_000 },
       ),
-    ).rejects.toThrow('отказ под локом');
+    ).rejects.toThrow('failure under the lock');
     expect(
       (await pool.query("SELECT count(*)::int AS n FROM al WHERE name = 'xact.rolled'")).rows[0]?.n,
     ).toBe(0);
     expect(await advisoryLocks()).toBe(0);
   });
 
-  it('session: работа сама сняла лок — соединение не возвращается в пул с чужим состоянием, а уничтожается', async () => {
-    // Пул сообщает об удалении после закрытия соединения — асинхронно.
+  it('session: the work released the lock itself: the connection does not go back to the pool with foreign state, it is destroyed', async () => {
+    // The pool reports the removal after the connection is closed, asynchronously.
     const removed = new Promise<unknown>((resolve) => pool.once('remove', resolve));
     let used: unknown;
     await withSessionAdvisoryLock(
       drizzle(pool),
       'job:self-unlock',
       async (client) => {
-        // Работа получает защищённое соединение (обёртку): то же соединение — по pid сервера.
+        // The work gets a protected connection (a wrapper): the same connection by the server pid.
         used = (client as unknown as { processID: number }).processID;
         await client.query("SELECT pg_advisory_unlock(hashtextextended('job:self-unlock', 0))");
       },
@@ -129,7 +132,7 @@ describeDb('withAdvisoryLock / withSessionAdvisoryLock [нужен PG_TEST_URL]'
     expect(await advisoryLocks()).toBe(0);
   });
 
-  it('отмена в ожидании лока — отказ причиной отмены, работа не запускалась', async () => {
+  it('cancellation while waiting for the lock: refused with the cancellation reason, the work did not start', async () => {
     await holder.query('SELECT pg_advisory_lock(99)');
     const controller = new AbortController();
     const reason = new Error('SIGTERM');
@@ -151,20 +154,20 @@ describeDb('withAdvisoryLock / withSessionAdvisoryLock [нужен PG_TEST_URL]'
     }
   });
 
-  it('ключ и потолок проверяются до соединения', async () => {
+  it('the key and the ceiling are checked before connecting', async () => {
     const work = async (): Promise<void> => undefined;
-    await expect(withAdvisoryLock(drizzle(pool), '', work, { timeoutMs: 100 })).rejects.toThrow('пуст');
+    await expect(withAdvisoryLock(drizzle(pool), '', work, { timeoutMs: 100 })).rejects.toThrow('is empty');
     await expect(withAdvisoryLock(drizzle(pool), 1.5, work, { timeoutMs: 100 })).rejects.toThrow(
-      'безопасное целое',
+      'must be a safe integer',
     );
     await expect(withAdvisoryLock(drizzle(pool), 2n ** 63n, work, { timeoutMs: 100 })).rejects.toThrow(
-      'вне int8',
+      'out of int8 range',
     );
     await expect(
       withAdvisoryLock(drizzle(pool), 1, work, { timeoutMs: undefined as unknown as number }),
-    ).rejects.toThrow('timeoutMs обязателен');
+    ).rejects.toThrow('timeoutMs is required');
     await expect(withSessionAdvisoryLock(drizzle(pool), 1, work, { timeoutMs: 0 })).rejects.toThrow(
-      'timeoutMs — целое больше нуля',
+      'timeoutMs must be an integer greater than zero',
     );
   });
 });

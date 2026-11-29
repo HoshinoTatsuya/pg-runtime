@@ -1,11 +1,11 @@
 import { WORK_LISTENER_CLEANUPS } from './constants/work-listener-cleanups.constant';
 
 /**
- * Снимает слушатели, которые работа поставила на выданное ей соединение и не
- * сняла: соединение возвращается в пул и уходит следующему владельцу, а
- * замыкание прошлой работы не должно получать его события и копиться до
- * MaxListenersExceededWarning. Слушатели пакета и пула не трогаются. Повторный
- * вызов и вызов на соединении без обёртки — ничего не делают.
+ * Removes the listeners the work attached to the connection it was given and did not
+ * remove: the connection returns to the pool and goes to the next owner, and the
+ * closure of the previous work must not receive its events and pile up until
+ * MaxListenersExceededWarning. Package and pool listeners are not touched. A repeated
+ * call and a call on a connection without a wrapper do nothing.
  */
 export function removeWorkListeners(guarded: object): void {
   WORK_LISTENER_CLEANUPS.get(guarded)?.();

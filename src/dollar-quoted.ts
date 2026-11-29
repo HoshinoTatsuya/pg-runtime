@@ -1,8 +1,8 @@
 /**
- * Строковая константа SQL в `$`-кавычках: не зависит от
- * `standard_conforming_strings` и не требует экранирования. Метка подбирается
- * так, чтобы первое вхождение закрывающей метки было ровно в конце значения:
- * значение, само содержащее `$q$` или кончающееся на `$q`, получает другую метку.
+ * An SQL string constant in `$` quotes: it does not depend on
+ * `standard_conforming_strings` and needs no escaping. The tag is chosen
+ * so that the first occurrence of the closing tag is exactly at the end of the value:
+ * a value that itself contains `$q$` or ends with `$q` gets a different tag.
  */
 export function dollarQuoted(value: string): string {
   for (let index = 0; ; index += 1) {

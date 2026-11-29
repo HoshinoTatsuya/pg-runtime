@@ -9,10 +9,10 @@ const adminUrl = process.env.PG_TEST_URL;
 const describeDb = adminUrl ? describe : describe.skip;
 
 /**
- * Сессионное состояние работы на соединении пула. Пул max=1: следующая
- * транзакция получает то же соединение и видит, что осталось от предыдущей.
+ * Session state of the work on a pool connection. Pool max=1: the next
+ * transaction gets the same connection and sees what was left by the previous one.
  */
-describeDb('сессионное состояние: resetSession и transactionPooler [нужен PG_TEST_URL]', () => {
+describeDb('session state: resetSession and transactionPooler [requires PG_TEST_URL]', () => {
   let database: { url: string; drop(): Promise<void> };
 
   beforeAll(async () => {
@@ -22,7 +22,7 @@ describeDb('сессионное состояние: resetSession и transaction
     await database?.drop();
   });
 
-  /** Работа, оставляющая сессионное состояние всех видов. */
+  /** Work that leaves session state of all kinds. */
   const dirty = async (_tx: unknown, client: PoolClient): Promise<void> => {
     await client.query("SET application_name = 'leaked'");
     await client.query('SELECT pg_advisory_lock(4242)');
@@ -46,7 +46,7 @@ describeDb('сессионное состояние: resetSession и transaction
       return rows[0];
     });
 
-  it('без resetSession состояние работы уезжает следующему владельцу соединения', async () => {
+  it('without resetSession the work state goes to the next owner of the connection', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     try {
       await transactionKeepingFailure(drizzle(pool), dirty);
@@ -61,7 +61,7 @@ describeDb('сессионное состояние: resetSession и transaction
     }
   });
 
-  it('resetSession: следующий владелец получает чистую сессию — и после успеха, и после отказа', async () => {
+  it('resetSession: the next owner gets a clean session, both after a success and after a failure', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1, application_name: 'pool-app' });
     const clean = { app: 'pool-app', locks: 0, temp: null, channels: [] };
     try {
@@ -71,19 +71,19 @@ describeDb('сессионное состояние: resetSession и transaction
         drizzle(pool),
         async (tx, client) => {
           await dirty(tx, client);
-          throw new Error('отказ работы');
+          throw new Error('work failure');
         },
         { resetSession: true },
       ).catch(() => undefined);
       expect(await sessionState(pool)).toEqual(clean);
-      // То же соединение — уборка, а не уничтожение.
+      // The same connection: a cleanup, not a destruction.
       expect(pool.totalCount).toBe(1);
     } finally {
       await pool.end();
     }
   });
 
-  it('resetSession не снимает подготовленные операторы драйвера: именованный запрос работает и после уборки', async () => {
+  it('resetSession does not remove the driver prepared statements: a named query works after the cleanup too', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     const named = { name: 'stmt_after_reset', text: 'SELECT $1::int + 1 AS n', values: [1] };
     try {
@@ -101,12 +101,12 @@ describeDb('сессионное состояние: resetSession и transaction
     }
   });
 
-  it('transactionPooler: сессионные запросы и именованные операторы — отказ до отправки в базу', async () => {
+  it('transactionPooler: session queries and named statements: refused before being sent to the database', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     const sent: string[] = [];
     pool.on('connect', (client: PoolClient) => {
       const original = client.query.bind(client) as (...args: unknown[]) => unknown;
-      // biome-ignore lint/suspicious/noExplicitAny: подмена перегруженного метода драйвера
+      // biome-ignore lint/suspicious/noExplicitAny: replacing an overloaded driver method
       (client as any).query = (...args: unknown[]): unknown => {
         const first = args[0] as string | { text?: string };
         sent.push(typeof first === 'string' ? first : (first.text ?? ''));
@@ -138,12 +138,12 @@ describeDb('сессионное состояние: resetSession и transaction
         { transactionPooler: true },
       ).catch((error: unknown) => error);
       expect(named).toBeInstanceOf(PoolerIncompatibleError);
-      // Ни один отвергнутый запрос до базы не дошёл: только BEGIN и ROLLBACK
-      // (под пулером — тем же сообщением, что сверка состояния соединения).
+      // None of the rejected queries reached the database: only BEGIN and ROLLBACK
+      // (behind a pooler, in the same message as the connection state check).
       expect(sent.filter((text) => !['BEGIN', 'ROLLBACK'].includes(text.split(';')[0] as string))).toEqual(
         [],
       );
-      // Совместимое — проходит: SET LOCAL, xact-лок, set_config(…, true).
+      // What is compatible passes: SET LOCAL, an xact lock, set_config(…, true).
       const allowed = await transactionKeepingFailure(
         drizzle(pool),
         async (_tx, client) => {
@@ -161,7 +161,7 @@ describeDb('сессионное состояние: resetSession и transaction
     }
   });
 
-  it('transactionPooler вместе с resetSession — отказ до соединения', async () => {
+  it('transactionPooler together with resetSession: refused before connecting', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     try {
       await expect(
@@ -169,7 +169,7 @@ describeDb('сессионное состояние: resetSession и transaction
           transactionPooler: true,
           resetSession: true,
         }),
-      ).rejects.toThrow('resetSession под пулером');
+      ).rejects.toThrow('resetSession behind a pooler');
       expect(pool.totalCount).toBe(0);
     } finally {
       await pool.end();

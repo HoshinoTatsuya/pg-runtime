@@ -1,27 +1,27 @@
 /**
- * Снимок состояния соединения — один источник для сверки под пулером
- * (`transactionPooler`) и для базовой линии уборки (`resetSession` с
- * `SESSION_BASELINE.connect`). Сверка под пулером: одна строка, колонка на
- * вид (`SESSION_STATE_KIND`), в каждой — отсортированный `text[]`. Читается
- * в начале транзакции (тем же сообщением, что BEGIN) и сразу после COMMIT или
- * ROLLBACK (тем же сообщением): пулер отдаёт серверное соединение другому
- * клиенту только по готовности после ВСЕГО сообщения, поэтому оба снимка — с
- * одного серверного соединения. Состояние до транзакции (его мог оставить
- * чужой клиент пулера) не вменяется: судится разница.
+ * Connection state snapshot: one source for the check behind a pooler
+ * (`transactionPooler`) and for the cleanup baseline (`resetSession` with
+ * `SESSION_BASELINE.connect`). The pooler check: one row, a column per
+ * kind (`SESSION_STATE_KIND`), each a sorted `text[]`. Read
+ * at the start of the transaction (in the same message as BEGIN) and right after COMMIT or
+ * ROLLBACK (in the same message): the pooler hands the server connection to another
+ * client only when ready after the WHOLE message, so both snapshots come from
+ * the same server connection. The state before the transaction (another pooler client
+ * could have left it) is not blamed: the difference is judged.
  *
- * - параметры — `pg_settings` с источником `session` (ни `SET LOCAL`, ни
- *   `set_config(…, true)` после транзакции там не остаются); параметры самой
- *   транзакции (`transaction_*`) не сравниваются: в начальном снимке они уже
- *   от BEGIN. Свои параметры (`app.*`) там не видны вовсе (Postgres скрывает
- *   их и из `SHOW ALL`) — их держит только фильтр текста;
- * - роль — `session_user`/`current_user`, по элементу на каждого (`имя = значение`,
- *   как у параметров: снимок разбирает и уборка `resetSession`, восстанавливая
- *   базовую линию): `role` и `session_authorization` в `pg_settings` не видны;
- * - временные объекты — зависимости от временной схемы этой сессии
- *   (`pg_depend` по индексу, а не обход `pg_class`: на базе с сотнями тысяч
- *   таблиц сверка стоила бы миллисекунды);
- * - курсоры WITH HOLD, подготовленные операторы, `pg_listening_channels()`,
- *   advisory-локи этой сессии (после COMMIT/ROLLBACK остаются только сессионные).
+ * - settings: `pg_settings` with source `session` (neither `SET LOCAL` nor
+ *   `set_config(…, true)` stays there after the transaction); settings of the
+ *   transaction itself (`transaction_*`) are not compared: in the initial snapshot they already
+ *   come from BEGIN. Own settings (`app.*`) are not visible there at all (Postgres hides
+ *   them from `SHOW ALL` too); only the text filter guards them;
+ * - role: `session_user`/`current_user`, one element each (`name = value`,
+ *   like settings: the `resetSession` cleanup also parses the snapshot to restore
+ *   the baseline): `role` and `session_authorization` are not visible in `pg_settings`;
+ * - temporary objects: dependencies on this session's temporary schema
+ *   (`pg_depend` by index, not a scan of `pg_class`: on a database with hundreds of thousands
+ *   of tables the check would cost milliseconds);
+ * - WITH HOLD cursors, prepared statements, `pg_listening_channels()`,
+ *   advisory locks of this session (after COMMIT/ROLLBACK only session ones remain).
  */
 export const SESSION_PROBE_SQL = `SELECT
   ARRAY(SELECT name || ' = ' || setting FROM pg_catalog.pg_settings

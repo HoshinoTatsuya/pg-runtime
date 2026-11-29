@@ -27,55 +27,55 @@ import type { TransactionOf } from './types/transaction-of.type';
 import type { TransactionOptions } from './types/transaction-options.type';
 
 /**
- * Транзакция на отдельном соединении пула, после которой наружу уходит
- * ИСХОДНЫЙ отказ, а соединение возвращается в пул исправным или уничтожается.
+ * A transaction on a separate pool connection, after which the ORIGINAL failure
+ * is thrown, and the connection is returned to the pool healthy or destroyed.
  *
- * `db.transaction` drizzle-orm 0.45.2 не годится — у него три дефекта,
- * проверенных на настоящей базе (спека рядом):
- *  - BEGIN выполняется ДО блока try: при его отказе соединение не возвращается
- *    в пул никогда, и десять таких отказов подвешивают всё обращение к базе;
- *  - отказ COMMIT на оборвавшемся соединении подменяется отказом ROLLBACK —
- *    разбор инцидента начинается с ложной причины;
- *  - соединение, на котором откат не прошёл, возвращается в пул как исправное.
- * Сверх того: COMMIT, на который сервер ответил ROLLBACK, — отказ
- * (`CommitRolledBackError`), а не успех при пустой базе; обрыв после отправки
- * COMMIT — `CommitOutcomeUnknownError` (могло зафиксироваться), а не «упало»;
- * разрыв сессии сервером, пока работа ждёт, — `TransactionConnectionLostError`,
- * а не падение процесса на `'error'` без слушателя.
+ * drizzle-orm 0.45.2 `db.transaction` does not fit: it has three defects,
+ * checked against a real database (the spec next to this file):
+ *  - BEGIN runs BEFORE the try block: when it fails, the connection never returns
+ *    to the pool, and ten such failures hang all database access;
+ *  - a COMMIT failure on a broken connection is replaced by a ROLLBACK failure,
+ *    so the incident analysis starts from a false cause;
+ *  - a connection on which the rollback failed is returned to the pool as healthy.
+ * On top of that: a COMMIT the server answered with ROLLBACK is a failure
+ * (`CommitRolledBackError`), not a success with an empty database; a break after sending
+ * COMMIT is `CommitOutcomeUnknownError` (it may have committed), not "it failed";
+ * a server-side session break while the work is waiting is `TransactionConnectionLostError`,
+ * not a process crash on `'error'` without a listener.
  *
- * Работа получает транзакцию Drizzle над сессией этого соединения: вложенный
- * `tx.transaction(...)` становится точкой сохранения, а не BEGIN/COMMIT внутри
- * внешней транзакции. Диалект (`casing`), схема (`tx.query.*`, в том числе
- * у вложенной), логгер и кэш берутся из базы вызывающего — так же, как их
- * берёт `db.transaction` drizzle. Вызов `transactionKeepingFailure` внутри
- * работы транзакции того же пула — отказ `NestedTransactionError` (он ждал бы
- * второе соединение, пока внешний держит первое) или, с `nested: savepoint`,
- * точка сохранения.
+ * The work gets a Drizzle transaction over the session of this connection: a nested
+ * `tx.transaction(...)` becomes a savepoint, not BEGIN/COMMIT inside the
+ * outer transaction. The dialect (`casing`), schema (`tx.query.*`, including
+ * in a nested one), logger and cache are taken from the caller's database, the same way
+ * drizzle's `db.transaction` takes them. Calling `transactionKeepingFailure` inside the
+ * work of a transaction of the same pool is refused with `NestedTransactionError` (it would wait for
+ * a second connection while the outer one holds the first) or, with `nested: savepoint`, becomes
+ * a savepoint.
  *
- * Вторым аргументом работа получает само соединение транзакции — для сырого
- * SQL с `$1…$n` (`client.query(text, params)`) в ТУ ЖЕ транзакцию (так код,
- * переехавший с TypeORM `DataSource.transaction`, пишет сырой SQL рядом
- * с Drizzle). Управлять транзакцией через него (BEGIN/COMMIT/ROLLBACK) нельзя;
- * `release()` и запрос после конца транзакции — `TransactionClientMisuseError`.
+ * As the second argument the work gets the transaction's connection itself, for raw
+ * SQL with `$1…$n` (`client.query(text, params)`) in THE SAME transaction (this is how code
+ * moved from TypeORM `DataSource.transaction` writes raw SQL next to
+ * Drizzle). Controlling the transaction through it (BEGIN/COMMIT/ROLLBACK) is not allowed;
+ * `release()` and a query after the transaction ends are a `TransactionClientMisuseError`.
  *
- * `options.signal` останавливает повторы: новая попытка не начинается, пауза
- * между попытками и ожидание соединения пула прерываются. Уже идущую работу
- * отмена не прерывает — работа слушает сигнал сама.
+ * `options.signal` stops retries: a new attempt does not start, the pause
+ * between attempts and waiting for a pool connection are interrupted. Cancellation does not
+ * interrupt work that is already running: the work listens to the signal itself.
  *
- * Тип транзакции (`Tx`) выводится из работы вызывающего: проект объявляет
- * свой (например, `AppTransaction`), и с классом Drizzle пакета он не
- * сравнивается (почему — `PoolDatabase`). Ограничение `TransactionHandle`
- * держит главное: корневой клиент вместо транзакции не компилируется.
+ * The transaction type (`Tx`) is inferred from the caller's work: a project declares
+ * its own (for example, `AppTransaction`), and it is not compared with the package's
+ * Drizzle class (why: see `PoolDatabase`). The `TransactionHandle` constraint
+ * keeps the main thing: a root client instead of a transaction does not compile.
  */
 export async function transactionKeepingFailure<
   T,
   Db extends PoolDatabase = PoolDatabase,
   Tx extends TransactionHandle = TransactionOf<Db>,
 >(db: Db, work: (tx: Tx, client: PoolClient) => Promise<T>, options: TransactionOptions = {}): Promise<T> {
-  // `drizzle(pool)` кладёт пул в `$client`; `null`/`undefined` — тот же отказ, а не TypeError.
+  // `drizzle(pool)` puts the pool into `$client`; `null`/`undefined` is the same refusal, not a TypeError.
   const pool = (db as { $client?: unknown } | null | undefined)?.$client;
   if (!isPool(pool)) {
-    throw new Error('transactionKeepingFailure: база обязана быть над пулом pg (drizzle(pool))');
+    throw new Error('transactionKeepingFailure: the database must be over a pg pool (drizzle(pool))');
   }
   const nested = options.nested ?? NESTED_TRANSACTION.refuse;
   if (!Object.values(NESTED_TRANSACTION).includes(nested)) {
@@ -90,14 +90,14 @@ export async function transactionKeepingFailure<
   }
   if (options.transactionPooler === true && options.resetSession === true) {
     throw new Error(
-      'transactionKeepingFailure: resetSession под пулером в transaction mode бессмыслен — уборка ушла бы ' +
-        'в чужое серверное соединение; уборку делает сам пулер (server_reset_query)',
+      'transactionKeepingFailure: resetSession behind a pooler in transaction mode is pointless: the cleanup would go ' +
+        'to a foreign server connection; the pooler does the cleanup itself (server_reset_query)',
     );
   }
   if (options.sessionBaseline !== undefined) {
     if (options.resetSession !== true) {
       throw new Error(
-        'transactionKeepingFailure: sessionBaseline — только вместе с resetSession (это базовая линия уборки сессии)',
+        'transactionKeepingFailure: sessionBaseline only together with resetSession (it is the baseline of the session cleanup)',
       );
     }
     if (!Object.values(SESSION_BASELINE).includes(options.sessionBaseline)) {
@@ -108,7 +108,7 @@ export async function transactionKeepingFailure<
   }
   if (options.sessionStateCheck !== undefined && options.transactionPooler !== true) {
     throw new Error(
-      'transactionKeepingFailure: sessionStateCheck — только вместе с transactionPooler (сверяется серверное соединение пулера)',
+      'transactionKeepingFailure: sessionStateCheck only together with transactionPooler (it checks the pooler server connection)',
     );
   }
   const begin = beginCommand(options);
@@ -133,7 +133,7 @@ export async function transactionKeepingFailure<
         failure,
       });
     } catch (error) {
-      // Отказ после отмены не повторяется: вызывающий уже ушёл.
+      // A failure after cancellation is not retried: the caller has already left.
       let willRetry = false;
       let thrown: unknown = error;
       try {
@@ -142,7 +142,7 @@ export async function transactionKeepingFailure<
           options.signal?.aborted !== true &&
           isRetryable(failure.error ?? error, failure.stage, retry);
       } catch (callbackFailure) {
-        // `retry.when` бросил (`TransactionCallbackError`): повтора нет, наружу — его отказ.
+        // `retry.when` threw (`TransactionCallbackError`): no retry, its failure is thrown.
         thrown = callbackFailure;
       }
       notifyObserver(options.observer?.attemptFailed, { attempt, stage: failure.stage, error, willRetry });

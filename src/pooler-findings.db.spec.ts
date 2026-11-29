@@ -12,13 +12,13 @@ const describePooler = adminUrl && poolerUrl ? describe : describe.skip;
 jest.setTimeout(30_000);
 
 /**
- * Две дыры защиты `transactionPooler`, подтверждённые на настоящем PgBouncer в
- * transaction mode (одно серверное соединение на базу): работа оставляла
- * сессионное состояние, и его видел следующий клиент пулера — «сосед».
- * Спека пользуется только API, которое было и до исправления: на прежнем коде
- * она красная.
+ * Two holes in the `transactionPooler` protection, confirmed on a real PgBouncer in
+ * transaction mode (one server connection per database): the work left
+ * session state behind, and the next client of the pooler, the "neighbour", saw it.
+ * The spec uses only the API that existed before the fix: on the old code
+ * it is red.
  */
-describePooler('transactionPooler: найденные дыры на PgBouncer [нужны PG_TEST_URL и PG_POOLER_URL]', () => {
+describePooler('transactionPooler: holes found on PgBouncer [requires PG_TEST_URL and PG_POOLER_URL]', () => {
   let database: { url: string; drop(): Promise<void> };
   let pool: Pool;
   let url: string;
@@ -47,8 +47,8 @@ describePooler('transactionPooler: найденные дыры на PgBouncer [�
 
   const attempt = (work: (client: PoolClient) => Promise<unknown>, transactionPooler: boolean) =>
     transactionKeepingFailure(drizzle(pool), async (_tx, client) => work(client), { transactionPooler }).then(
-      () => 'прошло',
-      (error: unknown) => (error instanceof PoolerIncompatibleError ? 'отказ пулера' : error),
+      () => 'passed',
+      (error: unknown) => (error instanceof PoolerIncompatibleError ? 'pooler refusal' : error),
     );
 
   const pid = () =>
@@ -58,17 +58,17 @@ describePooler('transactionPooler: найденные дыры на PgBouncer [�
         (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]?.pid,
     );
 
-  it('стенд: без защиты обе формы доезжают до соседа на ТОМ ЖЕ серверном соединении', async () => {
+  it('test bench: without protection both forms reach the neighbour on THE SAME server connection', async () => {
     const ours = await pid();
     expect(await attempt((client) => client.query('CREATE TEMP TABLE control_t (x int)'), false)).toBe(
-      'прошло',
+      'passed',
     );
     expect(
       await attempt(
         (client) => client.query('SELECT set_config($1, $2, $3)', ['app.leak', 'control', false]),
         false,
       ),
-    ).toBe('прошло');
+    ).toBe('passed');
     expect(
       await neighbor(
         "SELECT to_regclass('pg_temp.control_t')::text AS t, current_setting('app.leak', true) AS s",
@@ -76,9 +76,9 @@ describePooler('transactionPooler: найденные дыры на PgBouncer [�
     ).toEqual({ pid: ours, t: 'control_t', s: 'control' });
   });
 
-  it('находка 1: CREATE TEMP TABLE без ON COMMIT DROP — отказ до отправки, сосед таблицы не видит', async () => {
+  it('finding 1: CREATE TEMP TABLE without ON COMMIT DROP: refused before sending, the neighbour does not see the table', async () => {
     expect(await attempt((client) => client.query('CREATE TEMP TABLE leak_t (x int)'), true)).toBe(
-      'отказ пулера',
+      'pooler refusal',
     );
     expect(await neighbor("SELECT to_regclass('pg_temp.leak_t')::text AS t")).toEqual({
       pid: expect.any(Number),
@@ -86,24 +86,24 @@ describePooler('transactionPooler: найденные дыры на PgBouncer [�
     });
   });
 
-  it('находка 2: set_config($1, $2, $3) с is_local = false ПАРАМЕТРОМ — отказ до отправки, сосед параметра не видит', async () => {
+  it('finding 2: set_config($1, $2, $3) with is_local = false as a PARAMETER: refused before sending, the neighbour does not see the setting', async () => {
     expect(
       await attempt(
         (client) => client.query('SELECT set_config($1, $2, $3)', ['app.leak', 'from-param', false]),
         true,
       ),
-    ).toBe('отказ пулера');
+    ).toBe('pooler refusal');
     const seen = await neighbor<{ s: string | null }>("SELECT current_setting('app.leak', true) AS s");
     expect(seen.s ?? '').toBe('');
   });
 
-  it('законные двойники проходят: ON COMMIT DROP и set_config($1, $2, $3) со значением true', async () => {
+  it('legitimate counterparts pass: ON COMMIT DROP and set_config($1, $2, $3) with the value true', async () => {
     expect(
       await attempt(async (client) => {
         await client.query('CREATE TEMP TABLE scratch (x int) ON COMMIT DROP');
         await client.query('SELECT set_config($1, $2, $3)', ['app.local', 'v', true]);
       }, true),
-    ).toBe('прошло');
+    ).toBe('passed');
     expect(
       await neighbor(
         "SELECT to_regclass('pg_temp.scratch')::text AS t, current_setting('app.local', true) AS s",

@@ -4,8 +4,8 @@ import { Client } from 'pg';
 import { dropDatabase } from './drop-database';
 
 /**
- * Отдельная база набора: создаётся от адреса суперпользователя PG_TEST_URL.
- * `setup` — операторы схемы, выполняются в новой базе под тем же адресом.
+ * A separate database for the suite: created from the superuser address PG_TEST_URL.
+ * `setup` is schema statements, executed in the new database under the same address.
  */
 export const createTestDatabase = async (
   adminUrl: string,

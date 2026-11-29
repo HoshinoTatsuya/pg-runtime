@@ -3,13 +3,13 @@ import { TRANSACTION_COMMAND } from './constants/transaction-command.constant';
 import { safeText } from './safe-text';
 import type { TransactionOptions } from './types/transaction-options.type';
 
-/** BEGIN с уровнем изоляции и режимом — значениями из словаря, а не строкой вызывающего (она ушла бы в SQL). */
+/** BEGIN with an isolation level and mode taken from a dictionary, not from the caller's string (it would go into SQL). */
 export function beginCommand(options: TransactionOptions): string {
   const parts: string[] = [TRANSACTION_COMMAND.begin];
   if (options.isolationLevel !== undefined) {
     if (!Object.values(ISOLATION_LEVEL).includes(options.isolationLevel)) {
       throw new Error(
-        `transactionKeepingFailure: неизвестный уровень изоляции ${safeText(options.isolationLevel)}`,
+        `transactionKeepingFailure: unknown isolation level ${safeText(options.isolationLevel)}`,
       );
     }
     parts.push(`ISOLATION LEVEL ${options.isolationLevel}`);

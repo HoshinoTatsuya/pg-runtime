@@ -1,7 +1,7 @@
 import { TRANSACTION_CONTEXT } from './transaction-context';
 import type { TransactionFrame } from './types/transaction-frame.type';
 
-/** Самая внутренняя незавершённая транзакция этого пула, в работе которой идёт вызов. */
+/** The innermost unfinished transaction of this pool in whose work the call runs. */
 export function activeFrame(pool: object): TransactionFrame | undefined {
   const frames = TRANSACTION_CONTEXT.getStore() ?? [];
   for (let index = frames.length - 1; index >= 0; index -= 1) {

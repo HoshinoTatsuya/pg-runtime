@@ -7,8 +7,8 @@ import { createTestDatabase } from './testing/test-database';
 const adminUrl = process.env.PG_TEST_URL;
 const describeDb = adminUrl ? describe : describe.skip;
 
-/** Примеры README исполняются на настоящем Postgres: «компилируется» ещё не значит «работает». */
-describeDb('примеры README на настоящей базе [нужен PG_TEST_URL]', () => {
+/** The README examples run on a real Postgres: "compiles" does not yet mean "works". */
+describeDb('README examples on a real database [requires PG_TEST_URL]', () => {
   let database: { url: string; drop(): Promise<void> };
   let handle: ReturnType<typeof createDb>;
 
@@ -25,14 +25,14 @@ describeDb('примеры README на настоящей базе [нужен P
     await database?.drop();
   });
 
-  it('quick-start: заказ записан, id возвращён, соединение вернулось в пул', async () => {
+  it('quick-start: the order is written, the id is returned, the connection went back to the pool', async () => {
     const id = await placeOrder(handle.db, 'alice', 120);
     const rows = await handle.db.select().from(orders);
     expect(rows).toEqual([{ id, customer: 'alice', total: 120 }]);
     expect({ total: handle.pool.totalCount, idle: handle.pool.idleCount }).toEqual({ total: 1, idle: 1 });
   });
 
-  it('advisory-locks: работа под локом выполнена ровно для своего клиента', async () => {
+  it('advisory-locks: the work under the lock is done exactly for its own client', async () => {
     await expect(runInvoicing(handle.db, 7)).resolves.toBe('done');
     const { rows } = await handle.db.execute<{ customer_id: number; state: string }>(
       sql`SELECT customer_id, state FROM invoices ORDER BY customer_id, state`,

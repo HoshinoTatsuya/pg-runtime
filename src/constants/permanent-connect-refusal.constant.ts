@@ -1,10 +1,10 @@
 /**
- * Отказы подключения, которые повтор не исправит: класс 28 (неверный пароль,
- * роль без права входа, отказ pg_hba) и 3D000 (базы нет). Приходят с severity
- * FATAL, но это ответ сервера на подключение, а не обрыв: повтор как
- * `connection-before-work` только множил бы попытки и записи в журнале
- * сервера. Переходящие — 53300 (соединений больше `max_connections`) и
- * 57P03 (сервер стартует или останавливается) — по-прежнему обрыв.
+ * Connection refusals that a retry will not fix: class 28 (wrong password,
+ * a role without the login privilege, a pg_hba refusal) and 3D000 (no such database). They come with severity
+ * FATAL, but this is the server's answer to the connection, not a break: retrying as
+ * `connection-before-work` would only multiply attempts and entries in the server
+ * log. Transient ones, 53300 (more connections than `max_connections`) and
+ * 57P03 (the server is starting or stopping), are still a break.
  */
 export const PERMANENT_CONNECT_REFUSAL = Object.freeze({
   classes: Object.freeze(['28']),

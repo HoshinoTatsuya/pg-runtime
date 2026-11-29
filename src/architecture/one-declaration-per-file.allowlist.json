@@ -1,6 +1,6 @@
 {
   "src/transaction-client-misuse.error.ts": {
     "count": 2,
-    "reason": "MESSAGE — текст ошибки для каждого вида неверного обращения с соединением; таблица сообщений TransactionClientMisuseError, вне класса не читается"
+    "reason": "MESSAGE is the error text for each kind of connection misuse; the TransactionClientMisuseError message table, not read outside the class"
   }
 }

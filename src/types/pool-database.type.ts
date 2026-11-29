@@ -1,13 +1,13 @@
 /**
- * База Drizzle над пулом pg — описана СТРУКТУРНО, а не типом `NodePgDatabase`.
+ * A Drizzle database over a pg pool, described STRUCTURALLY, not by the `NodePgDatabase` type.
  *
- * Классы Drizzle несут protected-поля, и TypeScript сравнивает их по
- * идентичности файла. Компилятор, не сводящий симлинки pnpm к одному пути
- * (ts-jest, если он прогоняет установленные пакеты через себя), видит
- * drizzle-orm проекта и drizzle-orm пакета двумя разными модулями, и
- * `drizzle(pool)` проекта перестаёт подходить к параметру пакета — при том что
- * `tsc` проекта его принимает. Пакету нужен только `$client`; что это пул,
- * проверяется на входе (`instanceof Pool`).
+ * Drizzle classes carry protected fields, and TypeScript compares them by
+ * file identity. A compiler that does not resolve pnpm symlinks to one path
+ * (ts-jest, if it runs installed packages through itself) sees the
+ * project's drizzle-orm and the package's drizzle-orm as two different modules, and
+ * the project's `drizzle(pool)` no longer fits the package parameter, even though
+ * the project's `tsc` accepts it. The package needs only `$client`; that it is a pool
+ * is checked at the entry (`instanceof Pool`).
  */
 export interface PoolDatabase {
   readonly $client: unknown;

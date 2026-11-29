@@ -1,4 +1,4 @@
-/** Пауза, которую прерывает отмена: повтор транзакции не ждёт паузу до конца, когда вызывающий уже ушёл. */
+/** A pause that cancellation interrupts: a transaction retry does not wait out the pause when the caller has already left. */
 export function abortableDelay(ms: number, signal: AbortSignal | undefined): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {

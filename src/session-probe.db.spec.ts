@@ -15,12 +15,12 @@ const describeDb = adminUrl ? describe : describe.skip;
 jest.setTimeout(30_000);
 
 /**
- * Сверка состояния серверного соединения (`SESSION_PROBE_SQL`) по классу: КАЖДАЯ
- * форма сессионного состояния, переживающего транзакцию, видна разницей
- * снимков «BEGIN; сверка» и «COMMIT; сверка»; законные двойники (на транзакцию)
- * разницы не дают. Прямо в Postgres: сверка не зависит от пулера.
+ * The server connection state check (`SESSION_PROBE_SQL`) by class: EVERY
+ * form of session state that outlives a transaction is visible as a difference between
+ * the "BEGIN; check" and "COMMIT; check" snapshots; legitimate counterparts (transaction-level)
+ * give no difference. Directly in Postgres: the check does not depend on the pooler.
  */
-describeDb('сверка состояния серверного соединения [нужен PG_TEST_URL]', () => {
+describeDb('server connection state check [requires PG_TEST_URL]', () => {
   const role = `probe_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
   let database: { url: string; drop(): Promise<void> };
 
@@ -35,7 +35,7 @@ describeDb('сверка состояния серверного соедине�
     await admin.end();
   });
 
-  /** Виды изменений, которые оставил `statement`, выполненный в транзакции на свежем соединении. */
+  /** The kinds of changes left by `statement` executed in a transaction on a fresh connection. */
   const changedKinds = async (
     statement: string,
     begin = 'BEGIN',
@@ -83,7 +83,7 @@ describeDb('сверка состояния серверного соедине�
     ['SELECT pg_advisory_lock(4242)', SESSION_STATE_KIND.advisoryLock],
     ['SELECT pg_advisory_lock_shared(4243)', SESSION_STATE_KIND.advisoryLock],
     ['SELECT pg_try_advisory_lock(1, 2)', SESSION_STATE_KIND.advisoryLock],
-  ])('форма видна: %s → %s', async (statement, kind) => {
+  ])('the form is visible: %s → %s', async (statement, kind) => {
     expect(await changedKinds(statement)).toEqual([kind]);
   });
 
@@ -96,22 +96,22 @@ describeDb('сверка состояния серверного соедине�
     'SELECT pg_advisory_xact_lock(4242)',
     'SELECT pg_advisory_xact_lock_shared(4243)',
     'DECLARE ok_c CURSOR FOR SELECT 1',
-  ])('законный двойник разницы не даёт: %s', async (statement) => {
+  ])('a legitimate counterpart gives no difference: %s', async (statement) => {
     expect(await changedKinds(statement)).toEqual([]);
   });
 
-  it('ограничение (названо в README): свой параметр (app.*) сверке не виден — Postgres не показывает такие параметры ни в pg_settings, ни в SHOW ALL; его ловит только текст', async () => {
+  it('limitation (named in the README): an own setting (app.*) is invisible to the check: Postgres shows such settings neither in pg_settings nor in SHOW ALL; only the text catches it', async () => {
     expect(await changedKinds("SET app.custom = 'v'")).toEqual([]);
     expect(await changedKinds("SELECT set_config('app.custom', 'v', false)")).toEqual([]);
   });
 
-  it('параметры самой транзакции (BEGIN ISOLATION LEVEL …, READ ONLY, DEFERRABLE) разницы не дают', async () => {
+  it('the settings of the transaction itself (BEGIN ISOLATION LEVEL …, READ ONLY, DEFERRABLE) give no difference', async () => {
     expect(await changedKinds('SELECT 1', 'BEGIN ISOLATION LEVEL SERIALIZABLE READ ONLY DEFERRABLE')).toEqual(
       [],
     );
   });
 
-  it('после ROLLBACK остаются только нетранзакционные формы: сессионный лок и PREPARE видны, SET и TEMP — нет', async () => {
+  it('after ROLLBACK only non-transactional forms remain: a session lock and PREPARE are visible, SET and TEMP are not', async () => {
     expect(
       await changedKinds(
         'SET search_path = x; CREATE TEMP TABLE r_t (x int); PREPARE r_p AS SELECT 1; SELECT pg_advisory_lock(9)',
@@ -121,7 +121,7 @@ describeDb('сверка состояния серверного соедине�
     ).toEqual([SESSION_STATE_KIND.preparedStatement, SESSION_STATE_KIND.advisoryLock]);
   });
 
-  it('снятое чужое тоже изменение: UNLISTEN * и pg_advisory_unlock_all() того, что было до транзакции', async () => {
+  it("removing someone else's state is a change too: UNLISTEN * and pg_advisory_unlock_all() of what existed before the transaction", async () => {
     const client = new Client({ connectionString: database.url });
     await client.connect();
     try {
@@ -146,8 +146,8 @@ describeDb('сверка состояния серверного соедине�
     }
   });
 
-  it('строка сверки без колонки — отказ, а не «ничего не изменилось»', () => {
-    expect(() => sessionStateOf({ setting: [] })).toThrow('не прочитана');
-    expect(() => sessionStateOf(undefined)).toThrow('не прочитана');
+  it('a check row without a column: refused, not "nothing changed"', () => {
+    expect(() => sessionStateOf({ setting: [] })).toThrow('was not read');
+    expect(() => sessionStateOf(undefined)).toThrow('was not read');
   });
 });

@@ -19,18 +19,18 @@ import { withSessionAdvisoryLock } from './with-session-advisory-lock';
 const adminUrl = process.env.PG_TEST_URL;
 const describeDb = adminUrl ? describe : describe.skip;
 
-// Потолок запроса опроса и снятия лока — 5 с (`ROLLBACK_TIMEOUT_MS`): сценарии
-// замёрзшей сети ждут его, остальное — доли секунды.
+// The ceiling of a polling query and of the lock release is 5 s (`ROLLBACK_TIMEOUT_MS`): the frozen-network
+// scenarios wait for it, everything else takes fractions of a second.
 jest.setTimeout(30_000);
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Advisory-локи на отказах соединения и при неверном обращении работы с ним:
- * замёрзшая сеть (прокси пакета), release/end из работы, вызов внутри
- * транзакции того же пула, повтор по истёкшему потолку лока.
+ * Advisory locks on connection failures and on misuse of the connection by the work:
+ * a frozen network (the package proxy), release/end from the work, a call inside
+ * a transaction of the same pool, a retry after the lock ceiling expired.
  */
-describeDb('advisory-локи: отказы и защита соединения [нужен PG_TEST_URL]', () => {
+describeDb('advisory locks: failures and connection protection [requires PG_TEST_URL]', () => {
   let database: { url: string; drop(): Promise<void> };
   let holder: Client;
 
@@ -44,7 +44,7 @@ describeDb('advisory-локи: отказы и защита соединения
     await database?.drop();
   });
 
-  /** Advisory-локи этой базы по всем сессиям. */
+  /** Advisory locks of this database across all sessions. */
   const advisoryLocks = async (): Promise<number> =>
     (
       await holder.query<{ n: number }>(
@@ -52,7 +52,7 @@ describeDb('advisory-локи: отказы и защита соединения
       )
     ).rows[0]?.n ?? -1;
 
-  /** Пул через замёрзающий прокси с одним уже открытым соединением. */
+  /** A pool through a freezing proxy with one connection already open. */
   const frozenPool = async (): Promise<{ pool: Pool; freeze(): void; close(): Promise<void> }> => {
     const target = new URL(database.url);
     const proxy = await startFreezingProxy({ host: target.hostname, port: Number(target.port) });
@@ -71,7 +71,7 @@ describeDb('advisory-локи: отказы и защита соединения
     };
   };
 
-  /** Лок снимает сервер вместе с сессией, а сессия кончается не мгновенно. */
+  /** The server releases the lock together with the session, and the session does not end instantly. */
   const locksDrained = async (): Promise<number> => {
     for (let i = 0; i < 50 && (await advisoryLocks()) !== 0; i += 1) {
       await pause(100);
@@ -83,7 +83,7 @@ describeDb('advisory-локи: отказы и защита соединения
     ['withSessionAdvisoryLock', 'session'],
     ['withAdvisoryLock', 'xact'],
   ])(
-    '%s: сеть замёрзла посреди опроса занятого лока — отказ по потолку запроса, а не вечное ожидание; соединение уничтожено',
+    '%s: the network froze in the middle of polling a busy lock: refused by the query ceiling, not an endless wait; connection destroyed',
     async (_name, scope) => {
       await holder.query("SELECT pg_advisory_lock(hashtextextended('frozen:acquire', 0))");
       const frozen = await frozenPool();
@@ -103,11 +103,11 @@ describeDb('advisory-локи: отказы и защита соединения
                 pollMs: 50,
                 rollbackTimeoutMs: 200,
               });
-        // Опрос идёт (лок занят), и следующий его запрос уходит в замёрзшую сеть.
+        // Polling is running (the lock is busy), and its next query goes into the frozen network.
         await pause(300);
         frozen.freeze();
         const failure = await withinSeconds(12, outcome).catch((error: unknown) => error);
-        expect((failure as Error).message).not.toContain('не завершилось');
+        expect((failure as Error).message).not.toContain('did not finish');
         expect([ran, frozen.pool.totalCount]).toEqual([false, 0]);
       } finally {
         await frozen.close();
@@ -117,7 +117,7 @@ describeDb('advisory-локи: отказы и защита соединения
     },
   );
 
-  it('withSessionAdvisoryLock: сеть замёрзла после работы — снятие лока по потолку, результат работы наружу, соединение уничтожено', async () => {
+  it('withSessionAdvisoryLock: the network froze after the work: lock released by the ceiling, the work result goes out, connection destroyed', async () => {
     const frozen = await frozenPool();
     try {
       const outcome = withSessionAdvisoryLock(
@@ -125,11 +125,11 @@ describeDb('advisory-локи: отказы и защита соединения
         'frozen:unlock',
         async () => {
           frozen.freeze();
-          return 'сделано';
+          return 'done';
         },
         { timeoutMs: 1_000 },
       );
-      await expect(withinSeconds(12, outcome)).resolves.toBe('сделано');
+      await expect(withinSeconds(12, outcome)).resolves.toBe('done');
       expect(frozen.pool.totalCount).toBe(0);
     } finally {
       await frozen.close();
@@ -141,7 +141,7 @@ describeDb('advisory-локи: отказы и защита соединения
     ['release', CLIENT_MISUSE.release],
     ['end', CLIENT_MISUSE.end],
   ] as const)(
-    'withSessionAdvisoryLock: client.%s() из работы — TransactionClientMisuseError, лок снят, соединение исправно в пуле',
+    'withSessionAdvisoryLock: client.%s() from the work: TransactionClientMisuseError, lock released, connection healthy in the pool',
     async (method, misuse) => {
       const pool = new Pool({ connectionString: database.url, max: 1 });
       try {
@@ -167,7 +167,7 @@ describeDb('advisory-локи: отказы и защита соединения
     },
   );
 
-  it('withSessionAdvisoryLock внутри работы транзакции того же пула — NestedTransactionError до пула, а не вечное ожидание второго соединения', async () => {
+  it('withSessionAdvisoryLock inside the work of a transaction of the same pool: NestedTransactionError before the pool, not an endless wait for a second connection', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     try {
       const failure = await withinSeconds(
@@ -177,13 +177,15 @@ describeDb('advisory-локи: отказы и защита соединения
         ),
       ).catch((error: unknown) => error);
       expect(failure).toBeInstanceOf(NestedTransactionError);
-      expect((failure as Error).message).toContain('withSessionAdvisoryLock внутри работы транзакции');
+      expect((failure as Error).message).toContain(
+        'withSessionAdvisoryLock inside the work of a transaction',
+      );
       expect([pool.totalCount, pool.idleCount]).toEqual([1, 1]);
     } finally {
       await pool.end();
     }
-    // Двойник: транзакция внутри работы сессионного лока (свой процесс со своими
-    // транзакциями) — законна; другой пул внутри транзакции — тоже.
+    // The counterpart: a transaction inside the work of a session lock (its own process with its own
+    // transactions) is legitimate; another pool inside a transaction is too.
     const two = new Pool({ connectionString: database.url, max: 2 });
     const other = new Pool({ connectionString: database.url, max: 1 });
     try {
@@ -212,13 +214,13 @@ describeDb('advisory-локи: отказы и защита соединения
     }
   });
 
-  it("withAdvisoryLock с retry.on ['lock-timeout']: лок освободился между попытками — повтор берёт его, работа выполнена", async () => {
+  it("withAdvisoryLock with retry.on ['lock-timeout']: the lock was freed between attempts: the retry takes it, the work is done", async () => {
     const pool = new Pool({ connectionString: database.url, max: 2 });
     await holder.query("SELECT pg_advisory_lock(hashtextextended('retry:me', 0))");
     const failures: Array<[number, boolean, string]> = [];
     let released = false;
     try {
-      const outcome = withAdvisoryLock(drizzle(pool), 'retry:me', async () => 'взят', {
+      const outcome = withAdvisoryLock(drizzle(pool), 'retry:me', async () => 'taken', {
         timeoutMs: 150,
         retry: { attempts: 6, on: [RETRY_REASON.lockTimeout], backoffMs: 50 },
         observer: {
@@ -230,7 +232,7 @@ describeDb('advisory-локи: отказы и защита соединения
       await pause(250);
       await holder.query("SELECT pg_advisory_unlock(hashtextextended('retry:me', 0))");
       released = true;
-      await expect(withinSeconds(10, outcome)).resolves.toBe('взят');
+      await expect(withinSeconds(10, outcome)).resolves.toBe('taken');
       expect(failures.length).toBeGreaterThan(0);
       expect(failures.every(([, willRetry, name]) => willRetry && name === 'AdvisoryLockTimeoutError')).toBe(
         true,
@@ -241,7 +243,7 @@ describeDb('advisory-локи: отказы и защита соединения
       }
       await pool.end();
     }
-    // Двойник: без lock-timeout в retry.on — отказ с первой попытки.
+    // The counterpart: without lock-timeout in retry.on, refused on the first attempt.
     await holder.query("SELECT pg_advisory_lock(hashtextextended('retry:no', 0))");
     const plain = new Pool({ connectionString: database.url, max: 1 });
     try {
@@ -258,7 +260,7 @@ describeDb('advisory-локи: отказы и защита соединения
     }
   });
 
-  it('withSessionAdvisoryLock: отмена посреди запроса опроса с причиной без прототипа — отказ этой причиной, соединение уничтожено (сборка текста причины не срывает уборку)', async () => {
+  it('withSessionAdvisoryLock: cancellation in the middle of a polling query with a prototype-less reason: refused with that reason, connection destroyed (building the reason text does not break the cleanup)', async () => {
     await holder.query("SELECT pg_advisory_lock(hashtextextended('abort:bare', 0))");
     const frozen = await frozenPool();
     try {
@@ -271,7 +273,7 @@ describeDb('advisory-локи: отказы и защита соединения
       });
       await pause(300);
       frozen.freeze();
-      // Следующий запрос опроса ушёл в замёрзшую сеть — отмена приходит посреди него.
+      // The next polling query went into the frozen network; the cancellation arrives in the middle of it.
       await pause(300);
       controller.abort(reason);
       const failure = await withinSeconds(5, outcome).catch((error: unknown) => error);
@@ -283,52 +285,52 @@ describeDb('advisory-локи: отказы и защита соединения
     }
   });
 
-  /** Строки работы с меткой: зафиксированы ли они. */
+  /** Rows of the work with a label: whether they were committed. */
   const committedTags = async (tag: string): Promise<number> =>
     (await holder.query<{ n: number }>('SELECT count(*)::int AS n FROM lock_work WHERE tag = $1', [tag]))
       .rows[0]?.n ?? -1;
 
   /**
-   * Следующий владелец соединения пула в СВОЕЙ транзакции: простой протокол
-   * (без параметров), где `now()` неявной транзакции равно началу оператора.
+   * The next owner of the pool connection in ITS OWN transaction: the simple protocol
+   * (no parameters), where `now()` of the implicit transaction equals the statement start.
    */
   const ownTransaction = async (pool: Pool): Promise<boolean | undefined> =>
     (await pool.query<{ own: boolean }>('SELECT now() = statement_timestamp() AS own')).rows[0]?.own;
 
   it.each([
     [
-      'BEGIN и return',
+      'BEGIN and return',
       async (client: { query(text: string): Promise<unknown> }) => {
         await client.query('BEGIN');
         await client.query("INSERT INTO lock_work VALUES ('left:return')");
-        return 'вернулась';
+        return 'returned';
       },
       'left:return',
       false,
     ],
     [
-      'BEGIN и throw обычной ошибки JS',
+      'BEGIN and throw of a plain JS error',
       async (client: { query(text: string): Promise<unknown> }) => {
         await client.query('BEGIN');
         await client.query("INSERT INTO lock_work VALUES ('left:throw')");
-        throw new Error('сбой работы после BEGIN');
+        throw new Error('work failure after BEGIN');
       },
       'left:throw',
       true,
     ],
     [
-      'BEGIN, отказ запроса пойман, return',
+      'BEGIN, a query failure caught, return',
       async (client: { query(text: string): Promise<unknown> }) => {
         await client.query('BEGIN');
         await client.query("INSERT INTO lock_work VALUES ('left:failed')");
         await client.query('SELECT 1/0').catch(() => undefined);
-        return 'вернулась';
+        return 'returned';
       },
       'left:failed',
       false,
     ],
   ])(
-    'withSessionAdvisoryLock: %s — отказ TransactionLeftOpenError, ничего не зафиксировано, следующий владелец соединения в своей транзакции',
+    'withSessionAdvisoryLock: %s: refused with TransactionLeftOpenError, nothing committed, the next owner of the connection is in its own transaction',
     async (_name, work, tag, threw) => {
       const pool = new Pool({ connectionString: database.url, max: 1 });
       try {
@@ -338,7 +340,7 @@ describeDb('advisory-локи: отказы и защита соединения
         ).catch((error: unknown) => error);
         expect(failure).toBeInstanceOf(TransactionLeftOpenError);
         expect(((failure as Error).cause as Error | undefined)?.message).toBe(
-          threw ? 'сбой работы после BEGIN' : undefined,
+          threw ? 'work failure after BEGIN' : undefined,
         );
         expect(pool.totalCount).toBe(0);
         expect(await ownTransaction(pool)).toBe(true);
@@ -350,7 +352,7 @@ describeDb('advisory-локи: отказы и защита соединения
     },
   );
 
-  it('withSessionAdvisoryLock: работа со своими BEGIN … COMMIT — результат наружу, соединение исправно в пуле (проверка открытой транзакции не даёт ложных отказов)', async () => {
+  it('withSessionAdvisoryLock: work with its own BEGIN … COMMIT: the result goes out, connection healthy in the pool (the open-transaction check gives no false refusals)', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     try {
       for (let round = 0; round < 50; round += 1) {
@@ -379,14 +381,14 @@ describeDb('advisory-локи: отказы и защита соединения
   });
 
   it.each([
-    ['вернулась', false],
-    ['бросила', true],
+    ['returned', false],
+    ['threw', true],
   ])(
-    'withSessionAdvisoryLock: сессию разорвали во время работы, работа %s — AdvisoryLockLostError (стадия work), а не тихий успех',
+    'withSessionAdvisoryLock: the session was broken during the work, the work %s: AdvisoryLockLostError (stage work), not a silent success',
     async (_name, throws) => {
       const pool = new Pool({ connectionString: database.url, max: 1 });
       pool.on('error', () => undefined);
-      const workError = new Error('отказ работы после разрыва');
+      const workError = new Error('work failure after the break');
       try {
         const failure = await withinSeconds(
           10,
@@ -397,7 +399,7 @@ describeDb('advisory-локи: отказы и защита соединения
               const pid = (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]
                 ?.pid;
               await holder.query('SELECT pg_terminate_backend($1)', [pid]);
-              // 300 мс: событие 'error' разрыва успевает прийти ДО возврата работы.
+              // 300 ms: the 'error' event of the break manages to arrive BEFORE the work returns.
               await pause(300);
               if (throws) {
                 throw workError;
@@ -418,7 +420,7 @@ describeDb('advisory-локи: отказы и защита соединения
     },
   );
 
-  it('withSessionAdvisoryLock принимает сам пул pg, не только drizzle над ним', async () => {
+  it('withSessionAdvisoryLock accepts the pg pool itself, not only drizzle over it', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     try {
       const pid = await withSessionAdvisoryLock(

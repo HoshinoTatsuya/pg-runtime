@@ -4,20 +4,20 @@ import type { PoolClient } from 'pg';
 import type { DrizzleSessionSource } from './drizzle-session-source.type';
 
 /**
- * Транзакция, внутри работы которой исполняется код (AsyncLocalStorage).
- * `ended` — работа вернулась: продолжение, пережившее её (таймер, забытый
- * await), вложенным уже не считается.
+ * A transaction inside whose work the code runs (AsyncLocalStorage).
+ * `ended` means the work returned: a continuation that outlived it (a timer, a forgotten
+ * await) no longer counts as nested.
  */
 export interface TransactionFrame {
   readonly pool: object;
-  /** Транзакция drizzle этой работы: через неё идут SAVEPOINT/RELEASE/ROLLBACK TO вложенной. */
+  /** The drizzle transaction of this work: the nested SAVEPOINT/RELEASE/ROLLBACK TO go through it. */
   readonly transaction: { execute(query: SQL): PromiseLike<unknown> };
   readonly client: PoolClient;
-  /** Из чего строится сессия вложенной точки сохранения: диалект, схема, логгер и кэш базы. */
+  /** What the session of a nested savepoint is built from: the database's dialect, schema, logger and cache. */
   readonly source: DrizzleSessionSource;
-  /** Глубина вложенности: 0 — внешняя транзакция; точка сохранения — `sp${depth + 1}`. */
+  /** Nesting depth: 0 is the outer transaction; the savepoint is `sp${depth + 1}`. */
   readonly depth: number;
-  /** Внешняя транзакция идёт с `transactionPooler`: защита пулера стоит на её соединении. */
+  /** The outer transaction runs with `transactionPooler`: the pooler guard sits on its connection. */
   readonly transactionPooler: boolean;
   ended: boolean;
 }

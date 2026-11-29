@@ -3,7 +3,7 @@
 [![npm](https://img.shields.io/npm/v/@hoshinotatsuya/pg-runtime.svg)](https://www.npmjs.com/package/@hoshinotatsuya/pg-runtime)
 [![CI](https://github.com/HoshinoTatsuya/pg-runtime/actions/workflows/ci.yml/badge.svg)](https://github.com/HoshinoTatsuya/pg-runtime/actions/workflows/ci.yml)
 
-[Русская версия](README.ru.md) · [Changelog](CHANGELOG.md)
+[Russian version](README.ru.md) · [Changelog](CHANGELOG.md)
 
 Postgres transactions for [drizzle-orm](https://orm.drizzle.team) over [node-postgres](https://node-postgres.com)
 that never leak, poison or misreport a pool connection.
@@ -478,7 +478,7 @@ is slow" from "the pool is too small".
 
 ### Errors
 
-Error messages are currently written in Russian; match on classes and fields, not on message text.
+Error messages are written in English; match on classes and fields, not on message text.
 
 | Class | When | Fields | Retried |
 |---|---|---|---|

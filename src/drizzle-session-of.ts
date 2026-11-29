@@ -5,10 +5,10 @@ import type { DrizzleSessionSource } from './types/drizzle-session-source.type';
 import type { PoolDatabase } from './types/pool-database.type';
 
 /**
- * Сессия базы вызывающего (`db._.session`) — по форме, а не `instanceof`: при
- * двух копиях drizzle-orm в монорепозитории классы у базы другие. Без неё
- * (база собрана не `drizzle(...)`) — диалект по умолчанию и без схемы:
- * `tx.query.*` тогда нет, и обращение к нему — TypeError, а не тишина.
+ * The caller's database session (`db._.session`), by shape, not `instanceof`: with
+ * two copies of drizzle-orm in a monorepo the database classes are different. Without it
+ * (the database was not built by `drizzle(...)`), the default dialect and no schema:
+ * then there is no `tx.query.*`, and accessing it is a TypeError, not silence.
  */
 export function drizzleSessionOf(db: PoolDatabase): DrizzleSessionSource | undefined {
   const session = (db as { _?: { session?: unknown } })._?.session as

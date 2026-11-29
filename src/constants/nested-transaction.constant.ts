@@ -1,15 +1,15 @@
 import { deepFreeze } from '../deep-freeze';
 
 /**
- * Что делать с `transactionKeepingFailure`, вызванным ВНУТРИ работы другой
- * транзакции того же пула. Внешний вызов держит соединение, внутренний ждал бы
- * второе: при `max` параллельных внешних вызовах это взаимная блокировка пула
- * (`connectionTimeoutMillis` по умолчанию 0 — ждать вечно).
+ * What to do with `transactionKeepingFailure` called INSIDE the work of another
+ * transaction of the same pool. The outer call holds a connection, the inner one would wait for
+ * a second: with `max` parallel outer calls this is a pool deadlock
+ * (`connectionTimeoutMillis` defaults to 0, wait forever).
  */
 export const NESTED_TRANSACTION = {
-  /** По умолчанию: отказ `NestedTransactionError` до обращения к пулу. */
+  /** Default: refused with `NestedTransactionError` before touching the pool. */
   refuse: 'refuse',
-  /** Точка сохранения во внешней транзакции (`SAVEPOINT`): откат вложенной не трогает внешнюю. */
+  /** A savepoint in the outer transaction (`SAVEPOINT`): rolling back the nested one does not touch the outer one. */
   savepoint: 'savepoint',
 } as const;
 

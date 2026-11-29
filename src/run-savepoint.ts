@@ -12,19 +12,19 @@ import type { TransactionFrame } from './types/transaction-frame.type';
 import type { TransactionOptions } from './types/transaction-options.type';
 
 /**
- * Вложенный вызов как точка сохранения внешней транзакции (SAVEPOINT /
- * RELEASE / ROLLBACK TO, как `tx.transaction` drizzle). Работа получает
- * транзакцию точки сохранения и соединение внешней; отказ работы откатывает
- * только её. `transactionPooler: true` — только если он задан и у внешней
- * (защита стоит на её соединении); `observer` не вызывается: соединение,
- * попытки и его уничтожение — внешней транзакции, их видит её наблюдатель.
+ * A nested call as a savepoint of the outer transaction (SAVEPOINT /
+ * RELEASE / ROLLBACK TO, like drizzle's `tx.transaction`). The work gets the
+ * savepoint's transaction and the outer connection; a failure of the work rolls back
+ * only the savepoint. `transactionPooler: true` only if the outer transaction has it too
+ * (the guard sits on its connection); `observer` is not called: the connection,
+ * attempts and its destruction belong to the outer transaction, and its observer sees them.
  *
- * Сессия точки сохранения — СВОЯ, над соединением с защитой конца вложенной
- * работы: запрос, переживший её (таймер, забытый await), — через сырой клиент
- * или через `tx.execute` вложенной — `TransactionClientMisuseError`, а не
- * запись во внешнюю транзакцию после отката своей точки сохранения.
- * `tx.transaction` drizzle этого не даёт: его вложенная транзакция идёт по
- * сессии внешней.
+ * The savepoint's session is ITS OWN, over the connection guarded against the end of the nested
+ * work: a query that outlives it (a timer, a forgotten await), through the raw client
+ * or through the nested `tx.execute`, is a `TransactionClientMisuseError`, not a
+ * write into the outer transaction after its own savepoint was rolled back.
+ * drizzle's `tx.transaction` does not give this: its nested transaction runs on the
+ * outer session.
  */
 export async function runSavepoint<T, Tx>(
   frame: TransactionFrame,
@@ -34,23 +34,23 @@ export async function runSavepoint<T, Tx>(
   const conflicting = OUTER_ONLY_OPTIONS.filter((name) => options[name] !== undefined);
   if (conflicting.length > 0) {
     throw new Error(
-      `transactionKeepingFailure: под точкой сохранения опции ${conflicting.join(', ')} не действуют — ` +
-        'они принадлежат внешней транзакции',
+      `transactionKeepingFailure: under a savepoint the options ${conflicting.join(', ')} have no effect: ` +
+        'they belong to the outer transaction',
     );
   }
   if (options.transactionPooler === true && !frame.transactionPooler) {
-    // Защита пулера стоит на соединении внешней транзакции: вложенный вызов её
-    // не включит, а молча пройти — значит обещать проверку, которой нет.
+    // The pooler guard sits on the outer transaction's connection: a nested call cannot
+    // turn it on, and passing silently would mean promising a check that does not exist.
     throw new Error(
-      'transactionKeepingFailure: под точкой сохранения transactionPooler: true, а внешняя транзакция идёт без ' +
-        'него — защита пулера ставится на соединение внешней транзакции; задайте transactionPooler у внешней',
+      'transactionKeepingFailure: transactionPooler: true under a savepoint, but the outer transaction runs without ' +
+        'it; the pooler guard is attached to the outer transaction connection; set transactionPooler on the outer one',
     );
   }
   options.signal?.throwIfAborted();
   try {
     const depth = frame.depth + 1;
     const name = `sp${depth}`;
-    // Поверх соединения внешней: её защита (release, end, пулер, её конец) остаётся.
+    // On top of the outer connection: its guard (release, end, pooler, its end) stays.
     const client = guardedClient(frame.client, () => child.ended, false);
     const { dialect, schema } = frame.source;
     const inner = new NodePgTransaction(
@@ -68,8 +68,8 @@ export async function runSavepoint<T, Tx>(
       transactionPooler: frame.transactionPooler,
       ended: false,
     };
-    // Команды точки сохранения — через транзакцию внешней: после конца
-    // вложенной её соединение уже закрыто для запросов.
+    // Savepoint commands go through the outer transaction: after the nested one ends,
+    // its connection is already closed for queries.
     await frame.transaction.execute(sql.raw(`savepoint ${name}`));
     let result: T;
     try {

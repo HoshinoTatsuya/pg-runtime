@@ -2,10 +2,10 @@ import { RETRY_REASON } from './constants/retry-reason.constant';
 import { RETRY_REASON_SQLSTATE } from './constants/retry-reason-sqlstate.constant';
 
 /**
- * Advisory-лок не взят за `timeoutMs`: его держит другая сессия. Работа не
- * запускалась. `code` — 55P03 (lock_not_available), как у истёкшего
- * `lock_timeout`: это та же причина отказа, и `retry.on: ['lock-timeout']`
- * у `withAdvisoryLock` повторяет транзакцию вместе со взятием лока.
+ * The advisory lock was not taken within `timeoutMs`: another session holds it. The work did not
+ * start. `code` is 55P03 (lock_not_available), like an expired
+ * `lock_timeout`: it is the same cause of refusal, and `retry.on: ['lock-timeout']`
+ * of `withAdvisoryLock` retries the transaction together with taking the lock.
  */
 export class AdvisoryLockTimeoutError extends Error {
   public override readonly name = 'AdvisoryLockTimeoutError';
@@ -15,6 +15,8 @@ export class AdvisoryLockTimeoutError extends Error {
     public readonly key: string,
     public readonly timeoutMs: number,
   ) {
-    super(`advisory-лок ${key} не взят за ${timeoutMs} мс: его держит другая сессия; работа не запускалась`);
+    super(
+      `advisory lock ${key} was not taken within ${timeoutMs} ms: another session holds it; the work did not start`,
+    );
   }
 }

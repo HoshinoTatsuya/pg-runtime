@@ -5,14 +5,14 @@ import { poolStats } from './pool-stats';
 import { transactionKeepingFailure } from './transaction-keeping-failure';
 
 /**
- * Проверка «база над пулом» — без базы: клиент, у которого есть `connect`, но
- * нет счётчиков пула, обязан быть отвергнут ДО обращения к нему (README
- * обещает отказ, а не «already connected» драйвера посреди вызова).
+ * The "database over a pool" check, without a database: a client that has `connect` but
+ * no pool counters must be rejected BEFORE it is touched (the README
+ * promises a refusal, not the driver's "already connected" in the middle of a call).
  */
-describe('isPool и отказ «база не над пулом»', () => {
+describe('isPool and the "database not over a pool" refusal', () => {
   const poolShape = { connect: () => undefined, totalCount: 0, idleCount: 0 };
 
-  it('пул и пул другой копии pg (по форме) — да', () => {
+  it('a pool and a pool of another pg copy (by shape): yes', () => {
     const pool = new Pool();
     try {
       expect(isPool(pool)).toBe(true);
@@ -23,30 +23,30 @@ describe('isPool и отказ «база не над пулом»', () => {
   });
 
   it.each([
-    ['клиент pg', new Client()],
+    ['a pg client', new Client()],
     ['null', null],
-    ['строка', 'pool'],
-    ['без connect', { totalCount: 0, idleCount: 0 }],
-    ['connect не функция', { connect: 1, totalCount: 0, idleCount: 0 }],
-    ['без totalCount', { connect: () => undefined, idleCount: 0 }],
-    ['без idleCount', { connect: () => undefined, totalCount: 0 }],
-    ['счётчики строками', { connect: () => undefined, totalCount: '0', idleCount: '0' }],
-  ])('%s — нет', (_name, candidate) => {
+    ['a string', 'pool'],
+    ['without connect', { totalCount: 0, idleCount: 0 }],
+    ['connect is not a function', { connect: 1, totalCount: 0, idleCount: 0 }],
+    ['without totalCount', { connect: () => undefined, idleCount: 0 }],
+    ['without idleCount', { connect: () => undefined, totalCount: 0 }],
+    ['counters as strings', { connect: () => undefined, totalCount: '0', idleCount: '0' }],
+  ])('%s: no', (_name, candidate) => {
     expect(isPool(candidate)).toBe(false);
   });
 
-  it('база над клиентом — отказ с причиной, connect клиента не вызывается', async () => {
+  it('a database over a client: refused with a cause, the client connect is not called', async () => {
     const connect = jest.fn();
     await expect(
-      transactionKeepingFailure({ $client: { connect, totalCount: 'x' } } as never, async () => 'нет'),
-    ).rejects.toThrow('база обязана быть над пулом pg');
+      transactionKeepingFailure({ $client: { connect, totalCount: 'x' } } as never, async () => 'no'),
+    ).rejects.toThrow('the database must be over a pg pool');
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it('poolStats: снимок счётчиков пула и базы над ним; не пул — отказ', () => {
+  it('poolStats: a snapshot of the counters of a pool and of a database over it; not a pool: refused', () => {
     const fake = { connect: () => undefined, totalCount: 5, idleCount: 2, waitingCount: 7 };
     expect(poolStats(fake)).toEqual({ total: 5, idle: 2, inUse: 3, waiting: 7 });
     expect(poolStats({ $client: fake })).toEqual({ total: 5, idle: 2, inUse: 3, waiting: 7 });
-    expect(() => poolStats({ $client: new Client() })).toThrow('ожидается пул pg');
+    expect(() => poolStats({ $client: new Client() })).toThrow('expected a pg pool');
   });
 });

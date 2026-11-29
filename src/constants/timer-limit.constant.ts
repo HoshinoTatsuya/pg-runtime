@@ -1,10 +1,10 @@
 import { deepFreeze } from '../deep-freeze';
 
 /**
- * Предел задержки таймера Node (2^31 − 1 мс): `setTimeout` с большим значением
- * не ждёт дольше, а срабатывает через 1 мс с TimeoutOverflowWarning. Пауза
- * повтора `backoffMs × 2^(попытка−1)` при большом числе попыток выходит за
- * него — и повтор превращался бы в немедленный.
+ * The Node timer delay limit (2^31 − 1 ms): `setTimeout` with a larger value
+ * does not wait longer but fires after 1 ms with a TimeoutOverflowWarning. The retry
+ * pause `backoffMs × 2^(attempt−1)` exceeds it with a large number of attempts,
+ * and the retry would become immediate.
  */
 export const TIMER_LIMIT = {
   MAX_DELAY_MS: 2_147_483_647,

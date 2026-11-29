@@ -4,9 +4,9 @@ import type { ArchConfig } from '@hoshinotatsuya/arch-gates';
 import { rules } from '@hoshinotatsuya/arch-gates/rules';
 
 /**
- * Гейты, которые пакеты семейства проверяют у потребителей, — на самом пакете.
- * Допущения «один файл — одна сущность» — храповик: `ARCH_UPDATE=1` только
- * понижает их до факта, новый нарушитель вносится правкой файла руками.
+ * The gates that packages of the family check in consumers, run on the package itself.
+ * The "one file, one entity" allowances are a ratchet: `ARCH_UPDATE=1` only
+ * lowers them to the fact; a new violator is added by editing the file by hand.
  */
 const ARCH: ArchConfig = { root: resolve(__dirname, '..', '..') };
 
@@ -22,5 +22,5 @@ rules.specsDoNotTimeWithWallClock(ARCH, {
 
 rules.noEmptyDirectories(ARCH, { minVisited: 2 });
 
-// tsconfig.examples.json — примеры README (examples/*.ts) и их исполнение на базе (src/examples.db.spec.ts).
+// tsconfig.examples.json: the README examples (examples/*.ts) and their execution on a database (src/examples.db.spec.ts).
 rules.typeCheckNotSuppressed(ARCH, { tsconfigs: { 'tsconfig.json': 20, 'tsconfig.examples.json': 6 } });

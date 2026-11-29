@@ -6,18 +6,18 @@ import type { Pool } from 'pg';
 import { transactionKeepingFailure } from './transaction-keeping-failure';
 
 /**
- * Контракт типов — его проверяет `pnpm typecheck` (tsc по src, вместе со
- * спеками); jest здесь только транспилирует. Тела функций не вызываются.
+ * The type contract: it is checked by `pnpm typecheck` (tsc over src, together with the
+ * specs); jest only transpiles here. The function bodies are not called.
  */
-describe('transactionKeepingFailure: типы', () => {
+describe('transactionKeepingFailure: types', () => {
   type AppDatabase = NodePgDatabase & { $client: Pool };
-  /** Тип транзакции, объявленный ПРОЕКТОМ (`AppTransaction` потребителя). */
+  /** The transaction type declared by the PROJECT (the consumer `AppTransaction`). */
   type AppTransaction = NodePgTransaction<
     Record<string, never>,
     ExtractTablesWithRelations<Record<string, never>>
   >;
 
-  it('работа с транзакцией проекта принимается, результат работы — результат вызова', () => {
+  it('work with the project transaction is accepted, the work result is the call result', () => {
     const call = (db: AppDatabase): Promise<number> =>
       transactionKeepingFailure(db, async (tx: AppTransaction) => {
         void tx;
@@ -26,20 +26,20 @@ describe('transactionKeepingFailure: типы', () => {
     expect(call).toBeInstanceOf(Function);
   });
 
-  it('работа без аннотации получает транзакцию базы потребителя: его таблица принимается, tx — не any', () => {
+  it('work without an annotation gets the consumer database transaction: its table is accepted, tx is not any', () => {
     const counters = pgTable('counters', { value: integer('value').notNull() });
     const call = (db: AppDatabase): Promise<void> =>
       transactionKeepingFailure(db, async (tx) => {
         await tx.insert(counters).values({ value: 1 });
-        // @ts-expect-error — tx выведен из базы, а не any: несуществующего метода нет
+        // @ts-expect-error: tx is inferred from the database, not any: a nonexistent method is absent
         tx.noSuchMethod();
       });
     expect(call).toBeInstanceOf(Function);
   });
 
-  it('работа, ждущая корневой клиент вместо транзакции, — ошибка компиляции', () => {
+  it('work expecting the root client instead of a transaction is a compile error', () => {
     const call = (db: AppDatabase): Promise<unknown> =>
-      // @ts-expect-error — у корневого клиента нет rollback(): запись ушла бы мимо транзакции
+      // @ts-expect-error: the root client has no rollback(): the write would go past the transaction
       transactionKeepingFailure(db, async (root: AppDatabase) => root);
     expect(call).toBeInstanceOf(Function);
   });

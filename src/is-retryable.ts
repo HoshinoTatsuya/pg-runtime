@@ -12,12 +12,12 @@ import type { ResolvedRetry } from './types/resolved-retry.type';
 import type { TransactionStage } from './types/transaction-stage.type';
 
 /**
- * Можно ли повторить попытку. SQLSTATE ищется в отказе и в его `cause`
- * (wrapFailure, DrizzleQueryError). Исход COMMIT неизвестен — не повторяется
- * никогда: повтор мог бы задвоить зафиксированное; работа сама завершила
- * транзакцию (`ManualTransactionControlError`) — тоже. Состояние серверного
- * соединения под пулером изменено — тоже: работа могла зафиксироваться, а
- * повтор оставил бы то же состояние ещё раз.
+ * Whether the attempt may be retried. The SQLSTATE is looked up in the failure and in its `cause`
+ * (wrapFailure, DrizzleQueryError). An unknown COMMIT outcome is never retried:
+ * a retry could duplicate what was committed; the work ended the
+ * transaction itself (`ManualTransactionControlError`): neither. The server connection state
+ * behind a pooler changed: neither, since the work may have committed, and a
+ * retry would leave the same state once more.
  */
 export function isRetryable(error: unknown, stage: TransactionStage, retry: ResolvedRetry): boolean {
   const chain = errorChain(error);
@@ -51,7 +51,7 @@ export function isRetryable(error: unknown, stage: TransactionStage, retry: Reso
   try {
     decision = retry.when(error, stage);
   } catch (callbackError) {
-    // Бросок колбэка не должен заменить отказ попытки: тот уходит в cause.
+    // A callback throw must not replace the attempt's failure: that one goes into cause.
     throw new TransactionCallbackError('retry.when', callbackError, error);
   }
   return decision === true;

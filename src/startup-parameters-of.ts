@@ -3,16 +3,16 @@ import { createRequire } from 'node:module';
 import { POOLER_STARTUP_PARAMETERS } from './constants/pooler-startup-parameters.constant';
 
 /**
- * Параметры старта сессии, которые pg РЕАЛЬНО отправит для конфигурации пула,
- * по источникам. Читается тем же кодом, которым их читает сам pg
- * (`pg/lib/connection-parameters` и его разбор строки подключения), а не
- * своим повтором: свой разбор расходился с драйвером (строка без хоста,
- * `PGOPTIONS` из окружения, `pg.defaults`). pg шлёт параметр, только если
- * значение истинно — так же он и проверяется здесь.
+ * Session startup parameters that pg ACTUALLY sends for the pool configuration,
+ * by source. Read with the same code pg itself reads them with
+ * (`pg/lib/connection-parameters` and its connection string parser), not
+ * with a reimplementation: an own parser diverged from the driver (a string without a host,
+ * `PGOPTIONS` from the environment, `pg.defaults`). pg sends a parameter only if
+ * the value is truthy, and it is checked the same way here.
  *
- * `connectionString` — значения из строки; `undefined`, если строки нет;
- * `null`, если строка не разобрана (сервер её тоже не примет, а «не разобрал»
- * не должно стать «параметров нет»).
+ * `connectionString`: the values from the string; `undefined` if there is no string;
+ * `null` if the string was not parsed (the server would not accept it either, and "not parsed"
+ * must not become "no parameters").
  */
 export function startupParametersOf(config: Record<string, unknown>): {
   readonly pool: readonly string[];

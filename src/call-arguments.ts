@@ -1,6 +1,6 @@
 /**
- * Аргументы вызова верхнего уровня от `(` на позиции `open` в коде без строк
- * (`sqlCode`): вложенные `(…)` и `[…]` не делят. `undefined` — скобки не закрыты.
+ * Top-level call arguments from the `(` at position `open` in code without strings
+ * (`sqlCode`): nested `(…)` and `[…]` do not split them. `undefined` means the brackets are not closed.
  */
 export function callArguments(code: string, open: number): string[] | undefined {
   const args: string[] = [];

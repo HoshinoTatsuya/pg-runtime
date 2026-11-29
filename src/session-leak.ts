@@ -5,9 +5,9 @@ import { toError } from './to-error';
 import type { SessionState } from './types/session-state.type';
 
 /**
- * Итог сверки после конца транзакции: `answer` — ответ на «COMMIT|ROLLBACK;
- * сверка» (второй результат — строка сверки) или отказ сверки. Изменилось
- * состояние или сверка не прочитана — `SessionStateLeakError`, иначе ничего.
+ * The result of the check after the transaction ends: `answer` is the answer to "COMMIT|ROLLBACK;
+ * check" (the second result is the check row) or a check failure. If the state changed
+ * or the check was not read, `SessionStateLeakError`, otherwise nothing.
  */
 export function sessionLeak(
   before: SessionState,

@@ -1,17 +1,17 @@
 import type { TransactionStage } from './transaction-stage.type';
 
 /**
- * Наблюдение за пулом и попытками — для метрик (гистограмма ожидания
- * соединения, счётчики уничтоженных соединений и повторов). «База медленная»
- * и «пул мал» без этого неотличимы. Отказ наблюдателя транзакцию не роняет:
- * он проглатывается.
+ * Observing the pool and attempts, for metrics (a histogram of connection waits,
+ * counters of destroyed connections and retries). "The database is slow"
+ * and "the pool is small" are indistinguishable without this. An observer failure does not break the transaction:
+ * it is swallowed.
  */
 export interface TransactionObserver {
-  /** Соединение пула получено; `waitMs` — сколько ждали (очередь пула + установка соединения). */
+  /** A pool connection was obtained; `waitMs` is how long it took (pool queue + connection setup). */
   readonly connectionAcquired?: (event: { readonly waitMs: number }) => void;
-  /** Соединение уничтожено, а не возвращено в пул: обрыв, непрошедший откат, разрыв сервером. */
+  /** The connection was destroyed instead of returned to the pool: a break, a failed rollback, a server break. */
   readonly connectionDestroyed?: (event: { readonly stage: TransactionStage; readonly error: Error }) => void;
-  /** Попытка отказала; `willRetry` — будет ли следующая. */
+  /** The attempt failed; `willRetry` tells whether there will be a next one. */
   readonly attemptFailed?: (event: {
     readonly attempt: number;
     readonly stage: TransactionStage;

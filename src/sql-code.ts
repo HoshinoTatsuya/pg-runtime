@@ -2,21 +2,21 @@ import { codeTail } from './code-tail';
 import { SQL_LEXEME } from './constants/sql-lexeme.constant';
 
 /**
- * Код запроса без данных: комментарии (вложенные `/* … *\/` тоже) — пробел,
- * содержимое строк в одинарных кавычках (и `E'…'` с `\'`) — `''`, простой
- * идентификатор в кавычках — без кавычек (`"set_config"` — тот же вызов),
- * остальные — `_`. Тело в `$…$`-кавычках там, где Postgres его исполняет
- * (`DO`, `AS` тела функции, `EXECUTE` в PL/pgSQL), — код: разбирается так же и
- * обрамляется `;`, а после `BEGIN`/`THEN`/`ELSE`/`LOOP` PL/pgSQL ставится `;`,
- * чтобы операторы внутри начинались оператором; тело, которое кодом не
- * разбирается (`DO $$it's$$`), — `''`. В любом другом месте `$…$` — строка,
- * как `'…'`: `SELECT $q$SET x$q$` состояния не меняет.
+ * Query code without data: comments (nested `/* … *\/` too) become a space,
+ * the contents of single-quoted strings (and `E'…'` with `\'`) become `''`, a simple
+ * quoted identifier loses its quotes (`"set_config"` is the same call),
+ * other ones become `_`. A body in `$…$` quotes where Postgres executes it
+ * (`DO`, the `AS` of a function body, `EXECUTE` in PL/pgSQL) is code: it is parsed the same way and
+ * wrapped in `;`, and after PL/pgSQL `BEGIN`/`THEN`/`ELSE`/`LOOP` a `;` is inserted
+ * so that the statements inside start as statements; a body that does not parse as
+ * code (`DO $$it's$$`) becomes `''`. Anywhere else `$…$` is a string,
+ * like `'…'`: `SELECT $q$SET x$q$` does not change state.
  *
- * `undefined` — текст не разобран: незакрытая строка, идентификатор,
- * комментарий или `$`-кавычка. Сервер такой текст тоже отвергнет, а проверка
- * обязана считать «не разобрал» отказом, а не «безопасно». Строки читаются
- * так, как их читает сервер с `standard_conforming_strings = on` (умолчание
- * с 9.1): `\` в обычной строке — просто символ.
+ * `undefined` means the text was not parsed: an unclosed string, identifier,
+ * comment or `$` quote. The server rejects such text too, and the check
+ * must treat "not parsed" as a refusal, not as "safe". Strings are read
+ * the way the server reads them with `standard_conforming_strings = on` (the default
+ * since 9.1): `\` in a plain string is just a character.
  */
 export function sqlCode(text: string): string | undefined {
   let out = '';

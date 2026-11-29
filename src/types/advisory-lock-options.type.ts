@@ -1,15 +1,15 @@
 export interface AdvisoryLockOptions {
-  /** Потолок ожидания лока, мс (целое > 0): дольше — `AdvisoryLockTimeoutError`, работа не запускается. */
+  /** Lock wait ceiling, ms (integer > 0): longer means `AdvisoryLockTimeoutError`, the work does not start. */
   readonly timeoutMs: number;
-  /** Интервал опроса лока, мс; по умолчанию `TRANSACTION_DEFAULTS.ADVISORY_LOCK_POLL_MS`. */
+  /** Lock polling interval, ms; default `TRANSACTION_DEFAULTS.ADVISORY_LOCK_POLL_MS`. */
   readonly pollMs?: number;
-  /** Прерывает ожидание соединения и лока (наружу `signal.reason`). */
+  /** Interrupts waiting for a connection and for the lock (`signal.reason` is thrown). */
   readonly signal?: AbortSignal;
   /**
-   * Соединение идёт через пулер в transaction mode. `withSessionAdvisoryLock`
-   * под ним — отказ `PoolerIncompatibleError` до соединения: сессионный лок
-   * остался бы на серверном соединении пулера навсегда (снятие уходит другому
-   * серверному соединению). `withAdvisoryLock` — защита транзакции
+   * The connection goes through a pooler in transaction mode. `withSessionAdvisoryLock`
+   * behind it is refused with `PoolerIncompatibleError` before connecting: a session lock
+   * would stay on the pooler server connection forever (the unlock goes to another
+   * server connection). For `withAdvisoryLock` it is the transaction guard
    * (`TransactionOptions.transactionPooler`).
    */
   readonly transactionPooler?: boolean;

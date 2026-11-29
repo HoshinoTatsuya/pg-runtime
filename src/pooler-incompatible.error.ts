@@ -1,15 +1,15 @@
 /**
- * Запрос или настройка, которые ломаются под пулером в transaction mode
- * (PgBouncer, Odyssey): сессионное состояние (`SET` без LOCAL, `LISTEN`,
- * сессионный advisory-лок, курсор WITH HOLD) остаётся на серверном соединении,
- * которое следующая транзакция получит у другого клиента, а именованный
- * подготовленный оператор — на соединении, до которого следующий запрос не
- * дойдёт. Бросается ДО отправки в базу; что именно — в `problems`.
+ * A query or setting that breaks behind a pooler in transaction mode
+ * (PgBouncer, Odyssey): session state (`SET` without LOCAL, `LISTEN`,
+ * a session advisory lock, a WITH HOLD cursor) stays on the server connection
+ * that the next transaction of another client gets, and a named
+ * prepared statement stays on a connection the next query will not
+ * reach. Thrown BEFORE sending to the database; what exactly is in `problems`.
  */
 export class PoolerIncompatibleError extends Error {
   public override readonly name = 'PoolerIncompatibleError';
 
   public constructor(public readonly problems: readonly string[]) {
-    super(`несовместимо с пулером в transaction mode: ${problems.join('; ')}`);
+    super(`incompatible with a pooler in transaction mode: ${problems.join('; ')}`);
   }
 }

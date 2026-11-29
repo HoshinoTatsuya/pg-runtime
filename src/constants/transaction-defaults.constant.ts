@@ -2,17 +2,17 @@ import { deepFreeze } from '../deep-freeze';
 
 export const TRANSACTION_DEFAULTS = {
   /**
-   * Потолок служебного запроса пакета, мс: ROLLBACK, уборка сессии, снятие
-   * сессионного advisory-лока, запрос опроса лока у самого потолка ожидания.
-   * Эти запросы сервер выполняет мгновенно (откат помечает транзакцию
-   * прерванной), поэтому ожидание дольше — это «молчащее» соединение (сеть
-   * замёрзла, сервер завис): без потолка оно держало бы слот пула до таймаута
-   * TCP ОС, то есть минуты. По потолку соединение уничтожается.
+   * Ceiling of the package's service query, ms: ROLLBACK, session cleanup, releasing a
+   * session advisory lock, a lock polling query right at the wait ceiling.
+   * The server executes these queries instantly (a rollback marks the transaction
+   * aborted), so a longer wait means a "silent" connection (the network
+   * froze, the server hung): without a ceiling it would hold the pool slot until the OS
+   * TCP timeout, i.e. minutes. At the ceiling the connection is destroyed.
    */
   ROLLBACK_TIMEOUT_MS: 5_000,
-  /** Интервал опроса advisory-лока в `withAdvisoryLock`, мс. */
+  /** Advisory lock polling interval in `withAdvisoryLock`, ms. */
   ADVISORY_LOCK_POLL_MS: 50,
-  /** Параметр контекста арендатора для политик RLS (`current_setting('app.tenant_id', true)`). */
+  /** Tenant context setting for RLS policies (`current_setting('app.tenant_id', true)`). */
   TENANT_SETTING: 'app.tenant_id',
 } as const;
 

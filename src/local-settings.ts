@@ -4,10 +4,10 @@ import { timeoutMs } from './timeout-ms';
 import type { TransactionOptions } from './types/transaction-options.type';
 
 /**
- * Параметры транзакции для одного `set_config(…, true)`: таймауты и свои
- * (`localSettings`). Два параметра с одним именем (таймаут и свой, два своих;
- * регистр не важен — Postgres его не различает) — отказ: какой из двух
- * действует, решал бы порядок в запросе.
+ * Transaction settings for one `set_config(…, true)`: timeouts and own ones
+ * (`localSettings`). Two settings with the same name (a timeout and an own one, two own ones;
+ * case does not matter, Postgres does not distinguish it) are refused: which of the two
+ * takes effect would depend on the order in the query.
  */
 export function localSettings(options: TransactionOptions): [string, string][] {
   const settings: [string, string][] = [];
@@ -24,22 +24,24 @@ export function localSettings(options: TransactionOptions): [string, string][] {
   );
   for (const [name, value] of Object.entries(options.localSettings ?? {})) {
     if (!SETTING_NAME_PATTERN.test(name)) {
-      throw new Error(`transactionKeepingFailure: localSettings — недопустимое имя параметра «${name}»`);
+      throw new Error(`transactionKeepingFailure: localSettings: invalid setting name "${name}"`);
     }
     if (typeof value !== 'string') {
-      throw new Error(`transactionKeepingFailure: localSettings.${name} — строка, получено ${typeof value}`);
+      throw new Error(
+        `transactionKeepingFailure: localSettings.${name} must be a string, got ${typeof value}`,
+      );
     }
     const defect = textDefect(value);
     if (defect !== undefined) {
       throw new RangeError(`transactionKeepingFailure: localSettings.${name} ${defect}`);
     }
-    // Postgres сравнивает имена параметров без учёта регистра: `LOCK_TIMEOUT` —
-    // тот же lock_timeout, `app.X` — тот же app.x.
+    // Postgres compares setting names case-insensitively: `LOCK_TIMEOUT` is
+    // the same lock_timeout, `app.X` is the same app.x.
     const taken = settings.find(([other]) => other.toLowerCase() === name.toLowerCase());
     if (taken !== undefined) {
       throw new Error(
-        `transactionKeepingFailure: localSettings.${name} задан и опцией таймаута или другим своим параметром ` +
-          `(${taken[0]}; Postgres не различает регистр имён): какой из двух действует, решал бы порядок в запросе`,
+        `transactionKeepingFailure: localSettings.${name} is also set by a timeout option or another own setting ` +
+          `(${taken[0]}; Postgres does not distinguish name case): which of the two takes effect would depend on the order in the query`,
       );
     }
     settings.push([name, value]);

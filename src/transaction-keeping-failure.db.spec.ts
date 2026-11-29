@@ -22,8 +22,8 @@ const adminUrl = process.env.PG_TEST_URL;
 const describeDb = adminUrl ? describe : describe.skip;
 
 /**
- * Схема для реляционных запросов: колонка `fullName` без явного имени — её
- * имя в базе даёт только `casing: 'snake_case'` базы (`full_name`).
+ * A schema for relational queries: the `fullName` column without an explicit name: its
+ * name in the database comes only from the database `casing: 'snake_case'` (`full_name`).
  */
 const authors = pgTable('tkf_authors', { id: integer('id').primaryKey(), fullName: text() });
 const books = pgTable('tkf_books', { id: integer('id').primaryKey(), authorId: integer('author_id') });
@@ -37,7 +37,7 @@ type RelationalTransaction = NodePgTransaction<
   ExtractTablesWithRelations<typeof relationalSchema>
 >;
 
-/** Отдельная база набора: создаётся от адреса суперпользователя PG_TEST_URL. */
+/** A separate database of the suite: created from the superuser address PG_TEST_URL. */
 const createDatabase = async (): Promise<{ url: string; drop(): Promise<void> }> => {
   const name = `t_${randomUUID().replaceAll('-', '')}`;
   const admin = new Client({ connectionString: adminUrl });
@@ -58,13 +58,13 @@ const createDatabase = async (): Promise<{ url: string; drop(): Promise<void> }>
 };
 
 /**
- * На настоящем Postgres. Адрес — PG_TEST_URL (`pnpm test`
- * поднимает postgres:17 в docker); без адреса набор пропускается, и
- * jest-assert-no-skipped валит прогон. Отказы
- * BEGIN/COMMIT/ROLLBACK подставляются подменой `query` у клиента пула; пул
- * `max=1` делает утечку соединения видимой: следующий вызов повис бы.
+ * On a real Postgres. The address is PG_TEST_URL (`pnpm test`
+ * starts postgres:17 in docker); without an address the suite is skipped, and
+ * jest-assert-no-skipped fails the run. Failures of
+ * BEGIN/COMMIT/ROLLBACK are injected by replacing `query` on the pool client; a pool of
+ * `max=1` makes a connection leak visible: the next call would hang.
  */
-describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
+describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
   let database: { url: string; drop(): Promise<void> };
 
   beforeAll(async () => {
@@ -75,7 +75,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
       await client.query('CREATE TABLE tkf (name text PRIMARY KEY)');
       await client.query('CREATE TABLE tkf_authors (id integer PRIMARY KEY, full_name text)');
       await client.query('CREATE TABLE tkf_books (id integer PRIMARY KEY, author_id integer)');
-      await client.query("INSERT INTO tkf_authors VALUES (1, 'автор')");
+      await client.query("INSERT INTO tkf_authors VALUES (1, 'author')");
       await client.query('INSERT INTO tkf_books VALUES (10, 1)');
     } finally {
       await client.end();
@@ -91,7 +91,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     pool.on('connect', (client: PoolClient) => {
       const original = client.query.bind(client) as (...args: unknown[]) => unknown;
-      // biome-ignore lint/suspicious/noExplicitAny: подмена перегруженного метода драйвера
+      // biome-ignore lint/suspicious/noExplicitAny: replacing an overloaded driver method
       (client as any).query = (...args: unknown[]): unknown => {
         const first = args[0] as string | { text?: string } | undefined;
         const text = (typeof first === 'string' ? first : (first?.text ?? '')).trim().toLowerCase();
@@ -106,7 +106,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
   const withinSeconds = async <T>(seconds: number, work: Promise<T>): Promise<T> => {
     let timer: NodeJS.Timeout | undefined;
     const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`не завершилось за ${seconds} с`)), seconds * 1000);
+      timer = setTimeout(() => reject(new Error(`did not finish within ${seconds} s`)), seconds * 1000);
     });
     try {
       return await Promise.race([work, deadline]);
@@ -122,7 +122,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
       await pool.query<{ name: string }>('SELECT name FROM tkf WHERE name LIKE $1 ORDER BY name', [like])
     ).rows.map((row) => row.name);
 
-  it('успех: изменения зафиксированы, соединение вернулось в пул', async () => {
+  it('success: the changes are committed, the connection went back to the pool', async () => {
     const pool = poolFailing({});
     try {
       await transactionKeepingFailure(drizzle(pool), async (tx) => {
@@ -135,9 +135,9 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('отказ работы: наружу он же, изменения откатаны, соединение вернулось в пул', async () => {
+  it('a work failure: that same failure goes out, the changes are rolled back, the connection went back to the pool', async () => {
     const pool = poolFailing({});
-    const failure = new Error('отказ внутри транзакции');
+    const failure = new Error('failure inside the transaction');
     try {
       await expect(
         transactionKeepingFailure(drizzle(pool), async (tx) => {
@@ -152,22 +152,22 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('отказ BEGIN: наружу он, соединение НЕ утекает — следующий вызов при max=1 не виснет', async () => {
-    const beginFailure = Object.assign(new Error('BEGIN не прошёл'), { code: '08006' });
+  it('a BEGIN failure: it goes out, the connection does NOT leak: the next call with max=1 does not hang', async () => {
+    const beginFailure = Object.assign(new Error('BEGIN failed'), { code: '08006' });
     const seen: string[] = [];
     const pool = poolFailing({ begin: beginFailure }, seen);
     try {
-      await expect(transactionKeepingFailure(drizzle(pool), async () => 'не дошли')).rejects.toBe(
+      await expect(transactionKeepingFailure(drizzle(pool), async () => 'not reached')).rejects.toBe(
         beginFailure,
       );
       expect(checkedOut(pool)).toBe(0);
-      // Транзакция не началась: ROLLBACK слать не во что, соединение уничтожено.
+      // The transaction did not start: there is nothing to send ROLLBACK into, the connection is destroyed.
       expect(seen.filter((text) => text === 'rollback')).toEqual([]);
       expect(pool.idleCount).toBe(0);
       await expect(
         withinSeconds(
           5,
-          transactionKeepingFailure(drizzle(pool), async () => 'не дошли'),
+          transactionKeepingFailure(drizzle(pool), async () => 'not reached'),
         ),
       ).rejects.toBe(beginFailure);
     } finally {
@@ -175,7 +175,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('отказ COMMIT без ответа сервера при отказе ROLLBACK: исход неизвестен, причина в cause, соединение уничтожено', async () => {
+  it('a COMMIT failure without a server answer with a ROLLBACK failure: the outcome is unknown, the cause in cause, connection destroyed', async () => {
     const commitFailure = Object.assign(new Error('terminating connection due to administrator command'), {
       code: '57P01',
     });
@@ -184,26 +184,26 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
       rollback: new Error('not queryable'),
     });
     try {
-      // Ответа сервера на COMMIT нет, и откат не подтвердил открытую
-      // транзакцию: COMMIT мог быть выполнен — «упало» было бы враньём.
+      // There is no server answer to COMMIT, and the rollback did not confirm an open
+      // transaction: COMMIT may have been executed, so "failed" would be a lie.
       const outcome = await transactionKeepingFailure(drizzle(pool), async (tx) => {
         await tx.execute(sql`select 1`);
       }).catch((error: unknown) => error);
       expect(outcome).toBeInstanceOf(CommitOutcomeUnknownError);
       expect((outcome as Error).cause).toBe(commitFailure);
       expect(checkedOut(pool)).toBe(0);
-      // Соединение с непрошедшим откатом не возвращается простаивать.
+      // A connection whose rollback failed does not go back to idle.
       expect(pool.idleCount).toBe(0);
     } finally {
       await release(pool);
     }
   });
 
-  it('отказ COMMIT, после которого ROLLBACK прошёл: наружу отказ COMMIT, соединение возвращено исправным', async () => {
-    // COMMIT не дошёл до сервера (отказ до отправки), откат подтвердил, что
-    // транзакция была открыта: исход известен, соединение живо — уничтожать
-    // его незачем, и пул не должен терять соединения на каждом таком отказе.
-    const commitFailure = new Error('COMMIT не отправлен');
+  it('a COMMIT failure after which ROLLBACK succeeded: the COMMIT failure goes out, the connection is returned healthy', async () => {
+    // COMMIT did not reach the server (a failure before sending), the rollback confirmed that
+    // the transaction was open: the outcome is known, the connection is alive: there is no reason
+    // to destroy it, and the pool must not lose connections on every such failure.
+    const commitFailure = new Error('COMMIT not sent');
     const pool = poolFailing({ commit: commitFailure });
     let firstClient: PoolClient | undefined;
     pool.on('acquire', (client: PoolClient) => {
@@ -218,7 +218,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
       expect(pool.totalCount).toBe(1);
       expect(pool.idleCount).toBe(1);
       expect(await names(pool, 'commitfail.%')).toEqual([]);
-      // То же соединение, а не новое.
+      // The same connection, not a new one.
       const again = await pool.connect();
       try {
         expect(again).toBe(firstClient);
@@ -230,7 +230,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('слушатели notice и error не копятся на соединении пула', async () => {
+  it('notice and error listeners do not pile up on a pool connection', async () => {
     const pool = poolFailing({});
     let connection: PoolClient | undefined;
     pool.on('connect', (client: PoolClient) => {
@@ -243,7 +243,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
       for (let index = 0; index < 5; index += 1) {
         await transactionKeepingFailure(drizzle(pool), async () => undefined);
         await transactionKeepingFailure(drizzle(pool), async () => {
-          throw new Error('откат');
+          throw new Error('rollback');
         }).catch(() => undefined);
       }
       expect(pool.totalCount).toBe(1);
@@ -254,9 +254,9 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('отказ работы при отказе ROLLBACK: наружу отказ работы, соединение уничтожено', async () => {
-    const workFailure = new Error('отказ внутри транзакции');
-    const pool = poolFailing({ rollback: new Error('откат не прошёл') });
+  it('a work failure with a ROLLBACK failure: the work failure goes out, connection destroyed', async () => {
+    const workFailure = new Error('failure inside the transaction');
+    const pool = poolFailing({ rollback: new Error('rollback failed') });
     try {
       await expect(
         transactionKeepingFailure(drizzle(pool), async () => {
@@ -271,13 +271,13 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
   });
 
   /**
-   * Работа получает транзакцию Drizzle, а не клиента над соединением: у клиента
-   * вложенный `tx.transaction(...)` выполнил бы BEGIN/COMMIT прямо во внешней
-   * транзакции и зафиксировал бы её раньше срока.
+   * The work gets a Drizzle transaction, not a client over the connection: on a client
+   * a nested `tx.transaction(...)` would run BEGIN/COMMIT right inside the outer
+   * transaction and commit it prematurely.
    */
-  it('вложенная транзакция — точка сохранения: отказ внешней работы после неё откатывает всё', async () => {
+  it('a nested transaction is a savepoint: a failure of the outer work after it rolls back everything', async () => {
     const pool = poolFailing({});
-    const failure = new Error('отказ после вложенной');
+    const failure = new Error('failure after the nested one');
     try {
       await expect(
         transactionKeepingFailure(drizzle(pool), async (tx) => {
@@ -295,7 +295,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('отказ ВНУТРИ вложенной, перехваченный работой, откатывает только её', async () => {
+  it('a failure INSIDE the nested one, caught by the work, rolls back only it', async () => {
     const pool = poolFailing({});
     try {
       await transactionKeepingFailure(drizzle(pool), async (tx) => {
@@ -303,7 +303,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
         await tx
           .transaction(async (nested) => {
             await nested.execute(sql`INSERT INTO tkf VALUES ('nested-inner.lost')`);
-            throw new Error('отказ во вложенной');
+            throw new Error('failure in the nested one');
           })
           .catch(() => undefined);
         await tx.execute(sql`INSERT INTO tkf VALUES ('nested-inner.after')`);
@@ -316,12 +316,12 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
   });
 
   /**
-   * Сырой SQL через соединение работы идёт в ТУ ЖЕ транзакцию: откатывается
-   * вместе с ней и фиксируется вместе с ней.
+   * Raw SQL through the work connection goes into THE SAME transaction: it is rolled back
+   * together with it and committed together with it.
    */
-  it('соединение работы — та же транзакция: сырой SQL откатывается с отказом и фиксируется с успехом', async () => {
+  it('the work connection is the same transaction: raw SQL is rolled back on a failure and committed on a success', async () => {
     const pool = poolFailing({});
-    const failure = new Error('отказ после сырого SQL');
+    const failure = new Error('failure after raw SQL');
     try {
       await expect(
         transactionKeepingFailure(drizzle(pool), async (tx, client) => {
@@ -341,26 +341,26 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('база не над пулом — отказ с причиной до любого обращения к базе', async () => {
+  it('a database not over a pool: refused with a cause before any database access', async () => {
     const client = new Client({ connectionString: database.url });
     await client.connect();
     try {
-      await expect(transactionKeepingFailure(drizzle(client), async () => 'не дошли')).rejects.toThrow(
-        'база обязана быть над пулом pg',
+      await expect(transactionKeepingFailure(drizzle(client), async () => 'not reached')).rejects.toThrow(
+        'the database must be over a pg pool',
       );
     } finally {
       await client.end();
     }
   });
 
-  it('работа проглотила отказ запроса: COMMIT ответил ROLLBACK — наружу отказ, а не успех', async () => {
+  it('the work swallowed a query failure: COMMIT answered ROLLBACK: a refusal goes out, not a success', async () => {
     const seen: string[] = [];
     const pool = poolFailing({}, seen);
     try {
       const outcome = await transactionKeepingFailure(drizzle(pool), async (tx) => {
         await tx.execute(sql`INSERT INTO tkf VALUES ('swallowed.before')`);
         await tx.execute(sql`select ${'not-a-uuid'}::uuid`).catch(() => undefined);
-        return 'работа вернула успех';
+        return 'the work returned success';
       }).then(
         (resolved) => ({ resolved }),
         (rejected: unknown) => ({ rejected: (rejected as Error).message }),
@@ -369,7 +369,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
       expect(outcome).toEqual({
         rejected: new CommitRolledBackError().message,
       });
-      // Транзакция уже закончилась: ROLLBACK вслед — только предупреждение.
+      // The transaction has already ended: a ROLLBACK after it is only a warning.
       expect(seen.filter((text) => text === 'rollback')).toEqual([]);
       expect(pool.idleCount).toBe(1);
       expect(await names(pool, 'swallowed.%')).toEqual([]);
@@ -379,19 +379,19 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('wrapFailure получает стадию и исходный отказ — для формы QueryFailedError проекта', async () => {
-    const beginFailure = new Error('BEGIN не прошёл');
+  it('wrapFailure gets the stage and the original failure, for the project QueryFailedError shape', async () => {
+    const beginFailure = new Error('BEGIN failed');
     const pool = poolFailing({ begin: beginFailure });
     const wrapped: Array<[string, unknown]> = [];
     try {
       await expect(
-        transactionKeepingFailure(drizzle(pool), async () => 'не дошли', {
+        transactionKeepingFailure(drizzle(pool), async () => 'not reached', {
           wrapFailure: (stage, error) => {
             wrapped.push([stage, error]);
             return new Error(`[${stage}] ${(error as Error).message}`);
           },
         }),
-      ).rejects.toThrow('[BEGIN] BEGIN не прошёл');
+      ).rejects.toThrow('[BEGIN] BEGIN failed');
       expect(wrapped).toEqual([['BEGIN', beginFailure]]);
     } finally {
       await release(pool);
@@ -402,7 +402,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     (await client.query<{ value: string }>('SELECT current_setting($1) AS value', [name])).rows[0]?.value ??
     '';
 
-  it('уровень изоляции и режим только чтения доходят до транзакции', async () => {
+  it('the isolation level and the read-only mode reach the transaction', async () => {
     const pool = poolFailing({});
     try {
       const inside = await transactionKeepingFailure(
@@ -424,7 +424,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
           { readOnly: true },
         ),
       ).rejects.toMatchObject({ cause: { code: '25006' } });
-      // По умолчанию — как раньше: уровень сервера, запись разрешена.
+      // By default, as before: the server level, writes allowed.
       const byDefault = await transactionKeepingFailure(drizzle(pool), async (_tx, client) => [
         await setting(client, 'transaction_isolation'),
         await setting(client, 'transaction_read_only'),
@@ -435,7 +435,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('таймауты действуют только внутри транзакции и не остаются на соединении пула; все — одним запросом', async () => {
+  it('timeouts act only inside the transaction and do not stay on the pool connection; all in one query', async () => {
     const seen: string[] = [];
     const pool = poolFailing({}, seen);
     try {
@@ -449,9 +449,9 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
         { lockTimeoutMs: 150, statementTimeoutMs: 2000, idleInTransactionTimeoutMs: 3000 },
       );
       expect(inside).toEqual(['150ms', '2s', '3s']);
-      // Цена таймаутов — одно обращение к базе, а не по одному на настройку.
+      // The cost of the timeouts is one database round trip, not one per setting.
       expect(seen.filter((text) => text.includes('set_config'))).toHaveLength(1);
-      // max=1: то же соединение. SET без LOCAL уехал бы следующему вызывающему.
+      // max=1: the same connection. A SET without LOCAL would go to the next caller.
       const after = await transactionKeepingFailure(drizzle(pool), async (_tx, client) => [
         await setting(client, 'lock_timeout'),
         await setting(client, 'statement_timeout'),
@@ -472,12 +472,12 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it.each([0, -1, 1.5, Number.NaN])('таймаут %p — отказ до обращения к базе', async (value) => {
+  it.each([0, -1, 1.5, Number.NaN])('timeout %p: refused before any database access', async (value) => {
     const seen: string[] = [];
     const pool = poolFailing({}, seen);
     try {
       await expect(
-        transactionKeepingFailure(drizzle(pool), async () => 'не дошли', { lockTimeoutMs: value }),
+        transactionKeepingFailure(drizzle(pool), async () => 'not reached', { lockTimeoutMs: value }),
       ).rejects.toThrow('lockTimeoutMs');
       expect(seen).toEqual([]);
     } finally {
@@ -490,14 +490,14 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     ['statementTimeoutMs', POSTGRES_LIMIT.MAX_TIMEOUT_MS + 1],
     ['idleInTransactionTimeoutMs', Number.MAX_SAFE_INTEGER],
   ] as const)(
-    '%s=%p выше int4 Postgres — отказ до соединения, а не 22023 после BEGIN',
+    '%s=%p above the Postgres int4: refused before connecting, not 22023 after BEGIN',
     async (name, value) => {
       const seen: string[] = [];
       const pool = poolFailing({}, seen);
       try {
         await expect(
-          transactionKeepingFailure(drizzle(pool), async () => 'не дошли', { [name]: value }),
-        ).rejects.toThrow(`${name} — не больше ${POSTGRES_LIMIT.MAX_TIMEOUT_MS}`);
+          transactionKeepingFailure(drizzle(pool), async () => 'not reached', { [name]: value }),
+        ).rejects.toThrow(`${name} must be no more than ${POSTGRES_LIMIT.MAX_TIMEOUT_MS}`);
         expect(seen).toEqual([]);
       } finally {
         await release(pool);
@@ -505,7 +505,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     },
   );
 
-  it('таймаут ровно на пределе int4 — принимается сервером', async () => {
+  it('a timeout exactly at the int4 limit is accepted by the server', async () => {
     const pool = poolFailing({});
     try {
       const inside = await transactionKeepingFailure(
@@ -521,10 +521,10 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
 
   const failSerialization = (client: PoolClient): Promise<unknown> =>
     client.query(
-      `DO $$ BEGIN RAISE EXCEPTION 'конфликт сериализации' USING ERRCODE = '${RETRYABLE_SQLSTATE.serializationFailure}'; END $$`,
+      `DO $$ BEGIN RAISE EXCEPTION 'serialization conflict' USING ERRCODE = '${RETRYABLE_SQLSTATE.serializationFailure}'; END $$`,
     );
 
-  it('повтор на 40001 — только если вызывающий его включил', async () => {
+  it('a retry on 40001 only if the caller enabled it', async () => {
     const pool = poolFailing({});
     try {
       let attempts = 0;
@@ -544,7 +544,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
         transactionKeepingFailure(drizzle(pool), work, { retry: { attempts: 3, backoffMs: 5 } }),
       ).resolves.toBe('ok');
       expect(attempts).toBe(2);
-      // Первая попытка откатана целиком, зафиксирована только вторая.
+      // The first attempt is rolled back entirely, only the second one is committed.
       expect(await names(pool, 'retry.%')).toEqual(['retry.2']);
       expect(checkedOut(pool)).toBe(0);
     } finally {
@@ -552,7 +552,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('повтор — не дольше заданного числа попыток и не на чужих ошибках', async () => {
+  it('a retry no longer than the given number of attempts and not on other errors', async () => {
     const pool = poolFailing({});
     try {
       let attempts = 0;
@@ -569,7 +569,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
       expect(attempts).toBe(3);
 
       attempts = 0;
-      const unique = Object.assign(new Error('дубликат'), { code: '23505' });
+      const unique = Object.assign(new Error('duplicate'), { code: '23505' });
       await expect(
         transactionKeepingFailure(
           drizzle(pool),
@@ -586,7 +586,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('повтор видит 40001 и под wrapFailure — по цепочке cause', async () => {
+  it('the retry sees 40001 under wrapFailure too, through the cause chain', async () => {
     const pool = poolFailing({});
     try {
       let attempts = 0;
@@ -602,7 +602,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
           },
           {
             retry: { attempts: 2 },
-            wrapFailure: (_stage, error) => new Error('обёрнуто', { cause: error }),
+            wrapFailure: (_stage, error) => new Error('wrapped', { cause: error }),
           },
         ),
       ).resolves.toBe('ok');
@@ -613,7 +613,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
   });
 
   it.each(['COMMIT', 'ROLLBACK'])(
-    'ручной %s внутри работы — отказ, а не тихий успех; лишний ROLLBACK не уходит',
+    'a manual %s inside the work: refused, not a silent success; no extra ROLLBACK is sent',
     async (command) => {
       const seen: string[] = [];
       const pool = poolFailing({}, seen);
@@ -635,10 +635,10 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     },
   );
 
-  it('пул другой копии pg принимается по форме, клиент — нет', async () => {
+  it('a pool of another pg copy is accepted by shape, a client is not', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     try {
-      // Пул из другой копии pg в монорепозитории: не `instanceof` нашего Pool.
+      // A pool from another pg copy in a monorepo: not an `instanceof` of our Pool.
       const foreign = {
         connect: () => pool.connect(),
         get totalCount() {
@@ -650,20 +650,20 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
       };
       expect(foreign instanceof Pool).toBe(false);
       await expect(
-        transactionKeepingFailure({ $client: foreign } as never, async () => 'принят'),
-      ).resolves.toBe('принят');
+        transactionKeepingFailure({ $client: foreign } as never, async () => 'accepted'),
+      ).resolves.toBe('accepted');
     } finally {
       await release(pool);
     }
   });
 
   /**
-   * Транзакция строилась с `new PgDialect()` и схемой `undefined`: `tx.query`
-   * был пуст (TypeError на `tx.query.authors`), у вложенной — тоже, `casing`
-   * базы терялся (запрос шёл в колонку "fullName"), логгер базы молчал.
-   * `db.transaction` drizzle берёт всё это из сессии базы — и пакет тоже.
+   * The transaction was built with `new PgDialect()` and schema `undefined`: `tx.query`
+   * was empty (TypeError on `tx.query.authors`), the nested one's too, the database `casing`
+   * was lost (the query went to the "fullName" column), the database logger was silent.
+   * drizzle `db.transaction` takes all of this from the database session, and so does the package.
    */
-  it('транзакция наследует схему, casing и логгер базы: tx.query.* и вложенная работают', async () => {
+  it('the transaction inherits the database schema, casing and logger: tx.query.* and the nested one work', async () => {
     const pool = poolFailing({});
     const logged: string[] = [];
     const db = drizzle(pool, {
@@ -680,9 +680,9 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
           await tx.select({ name: authors.fullName }).from(authors),
         ],
       );
-      expect(withBooks).toEqual([{ id: 1, fullName: 'автор', books: [{ id: 10, authorId: 1 }] }]);
-      expect(nestedRows).toEqual([{ id: 1, fullName: 'автор' }]);
-      expect(selected).toEqual([{ name: 'автор' }]);
+      expect(withBooks).toEqual([{ id: 1, fullName: 'author', books: [{ id: 10, authorId: 1 }] }]);
+      expect(nestedRows).toEqual([{ id: 1, fullName: 'author' }]);
+      expect(selected).toEqual([{ name: 'author' }]);
       expect(logged.some((query) => query.includes('"full_name"'))).toBe(true);
       expect(checkedOut(pool)).toBe(0);
     } finally {
@@ -691,11 +691,11 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
   });
 
   /**
-   * `client.release()` внутри работы отдавал соединение пулу посреди
-   * транзакции: следующий `pool.connect()` получал его с открытой транзакцией,
-   * а release в finally падал «already released» вместо результата работы.
+   * `client.release()` inside the work handed the connection to the pool in the middle of the
+   * transaction: the next `pool.connect()` got it with an open transaction,
+   * and the release in finally failed with "already released" instead of the work result.
    */
-  it('client.release() внутри работы — отказ, соединение остаётся за транзакцией', async () => {
+  it('client.release() inside the work: refused, the connection stays with the transaction', async () => {
     const pool = poolFailing({});
     try {
       const outcome = await transactionKeepingFailure(drizzle(pool), async (_tx, client) => {
@@ -708,7 +708,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
             return error;
           }
         })();
-        // max=1: соединение, ушедшее в пул, стало бы свободным посреди работы.
+        // max=1: a connection gone to the pool would become free in the middle of the work.
         return { failure, idleDuringWork: pool.idleCount };
       });
       expect(outcome.failure).toBeInstanceOf(TransactionClientMisuseError);
@@ -722,7 +722,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('запрос через соединение работы после конца транзакции — отказ, а не запись в чужую', async () => {
+  it("a query through the work connection after the transaction ended: refused, not a write into someone else's", async () => {
     const pool = poolFailing({});
     try {
       let kept: PoolClient | undefined;
@@ -740,7 +740,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('шпион jest на соединении работы и сессии — работает и видит запросы tx.*; после конца — отказ', async () => {
+  it('a jest spy on the work connection and the session works and sees the tx.* queries; after the end: refused', async () => {
     const pool = poolFailing({});
     try {
       const seen: string[] = [];
@@ -772,7 +772,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('запрос через tx.* после конца транзакции — отказ, а не запись мимо неё', async () => {
+  it('a query through tx.* after the transaction ended: refused, not a write past it', async () => {
     const pool = poolFailing({});
     try {
       let kept: { execute(query: ReturnType<typeof sql>): Promise<unknown> } | undefined;
@@ -782,7 +782,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
       const failure = await Promise.resolve()
         .then(() => kept?.execute(sql`INSERT INTO tkf VALUES ('after-end.tx')`))
         .catch((error: unknown) => error);
-      // drizzle оборачивает отказ драйвера в DrizzleQueryError, исходный — в cause.
+      // drizzle wraps the driver failure in DrizzleQueryError, the original one in cause.
       const misuse = (failure as { cause?: unknown }).cause;
       expect(misuse).toBeInstanceOf(TransactionClientMisuseError);
       expect((misuse as TransactionClientMisuseError).misuse).toBe(CLIENT_MISUSE.afterEnd);
@@ -792,13 +792,13 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('запрос, отправленный работой без await, после её возврата — отказ, а не автокоммит после COMMIT', async () => {
+  it('a query sent by the work without await, after it returned: refused, not an autocommit after COMMIT', async () => {
     const pool = poolFailing({});
     try {
       let late: Promise<unknown> | undefined;
       await transactionKeepingFailure(drizzle(pool), async (tx) => {
-        // Работа «забыла» await: запрос стартует следующей макрозадачей, когда
-        // работа уже вернулась, а COMMIT ушёл в очередь соединения.
+        // The work "forgot" await: the query starts in the next macrotask, when
+        // the work has already returned and COMMIT went into the connection queue.
         late = new Promise((resolve) => setImmediate(resolve)).then(() =>
           tx.execute(sql`INSERT INTO tkf VALUES ('late.tx')`),
         );
@@ -813,13 +813,13 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('отменённый сигнал — отказ с причиной до соединения и BEGIN', async () => {
+  it('an aborted signal: refused with the reason before connecting and BEGIN', async () => {
     const seen: string[] = [];
     const pool = poolFailing({}, seen);
     const controller = new AbortController();
-    const reason = new Error('SIGTERM пода');
+    const reason = new Error('pod SIGTERM');
     controller.abort(reason);
-    const work = jest.fn(async () => 'не дошли');
+    const work = jest.fn(async () => 'not reached');
     try {
       await expect(
         transactionKeepingFailure(drizzle(pool), work, { signal: controller.signal }),
@@ -832,10 +832,10 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('отмена в паузе между повторами — отказ сразу, новая попытка не начинается', async () => {
+  it('cancellation in the pause between retries: refused at once, a new attempt does not start', async () => {
     const pool = poolFailing({});
     const controller = new AbortController();
-    const reason = new Error('дедлайн запроса');
+    const reason = new Error('request deadline');
     let attempts = 0;
     try {
       const pending = transactionKeepingFailure(
@@ -847,10 +847,10 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
           }
           await failSerialization(client);
         },
-        // Пауза — до 10 минут: без прерывания отказ пришёл бы по таймауту jest.
+        // The pause is up to 10 minutes: without interruption the refusal would come by the jest timeout.
         { retry: { attempts: 5, backoffMs: 600_000 }, signal: controller.signal },
       );
-      // Наружу — и причина отмены, и то, что повторялось (40001 в cause).
+      // What goes out is both the cancellation reason and what was being retried (40001 in cause).
       const outcome = await withinSeconds(5, pending).catch((error: unknown) => error);
       expect(outcome).toBeInstanceOf(TransactionRetryAbortedError);
       expect((outcome as TransactionRetryAbortedError).reason).toBe(reason);
@@ -864,12 +864,12 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('отмена в ожидании соединения пула — отказ, пришедшее позже соединение вернулось в пул', async () => {
+  it('cancellation while waiting for a pool connection: refused, the connection that arrived later went back to the pool', async () => {
     const pool = poolFailing({});
     const held = await pool.connect();
     const controller = new AbortController();
-    const reason = new Error('остановка');
-    const work = jest.fn(async () => 'не дошли');
+    const reason = new Error('shutdown');
+    const work = jest.fn(async () => 'not reached');
     try {
       setTimeout(() => controller.abort(reason), 100);
       await expect(
@@ -877,27 +877,27 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
       ).rejects.toBe(reason);
       expect(work).not.toHaveBeenCalled();
       held.release();
-      // Соединение доходит до брошенного ожидания в следующем тике и уходит обратно.
+      // The connection reaches the abandoned wait in the next tick and goes back.
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(checkedOut(pool)).toBe(0);
       await expect(
         withinSeconds(
           5,
-          transactionKeepingFailure(drizzle(pool), async () => 'пул жив'),
+          transactionKeepingFailure(drizzle(pool), async () => 'pool alive'),
         ),
-      ).resolves.toBe('пул жив');
+      ).resolves.toBe('pool alive');
     } finally {
       await release(pool);
     }
   });
 
   /**
-   * Внешний аудит 14.11.2026 предлагал отказ до BEGIN на DEFERRABLE вне
-   * SERIALIZABLE READ ONLY. Postgres такой BEGIN принимает (и не применяет),
-   * а при `default_transaction_*` роли тот же BEGIN действует — отказ по опциям
-   * отверг бы рабочую конфигурацию.
+   * The external audit of 14.11.2026 proposed refusing before BEGIN on DEFERRABLE outside
+   * SERIALIZABLE READ ONLY. Postgres accepts such a BEGIN (and does not apply it),
+   * and with role `default_transaction_*` the same BEGIN takes effect: a refusal by options
+   * would reject a working configuration.
    */
-  it('DEFERRABLE без SERIALIZABLE READ ONLY — BEGIN проходит, как у Postgres', async () => {
+  it('DEFERRABLE without SERIALIZABLE READ ONLY: BEGIN goes through, as in Postgres', async () => {
     const pool = poolFailing({});
     try {
       const inside = await transactionKeepingFailure(
@@ -915,14 +915,14 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
   });
 
   /**
-   * Пауза `backoffMs × 2^n` выше предела таймера Node (2^31 − 1 мс) не ждёт, а
-   * срабатывает через 1 мс: повтор становился немедленным. Пауза зажата
-   * пределом — значит отмена в ней застаёт ОДНУ попытку.
+   * A pause `backoffMs × 2^n` above the Node timer limit (2^31 - 1 ms) does not wait but
+   * fires after 1 ms: the retry became immediate. The pause is clamped by
+   * the limit, so a cancellation in it catches ONE attempt.
    */
-  it('пауза повтора выше предела таймера — зажата, а не немедленный повтор', async () => {
+  it('a retry pause above the timer limit is clamped, not an immediate retry', async () => {
     const pool = poolFailing({});
     const controller = new AbortController();
-    const reason = new Error('отмена в длинной паузе');
+    const reason = new Error('cancellation in a long pause');
     try {
       let attempts = 0;
       const timer = setTimeout(() => controller.abort(reason), 300);
@@ -943,7 +943,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('retry.on lock-timeout: 55P03 повторяется, когда держатель отпустил строку; по умолчанию — нет', async () => {
+  it('retry.on lock-timeout: 55P03 is retried when the holder released the row; by default it is not', async () => {
     const pool = poolFailing({});
     const holder = new Client({ connectionString: database.url });
     await holder.connect();
@@ -953,7 +953,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
       await holder.query("SELECT 1 FROM tkf WHERE name = 'lock.row' FOR UPDATE");
       const touch = (tx: { execute: (query: ReturnType<typeof sql>) => Promise<unknown> }) =>
         tx.execute(sql`UPDATE tkf SET name = name WHERE name = 'lock.row'`);
-      // По умолчанию 55P03 не повторяется: отказ с первой попытки.
+      // By default 55P03 is not retried: refused on the first attempt.
       let plain = 0;
       const once = await transactionKeepingFailure(
         drizzle(pool),
@@ -965,7 +965,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
       ).catch((error: unknown) => error);
       expect(((once as Error).cause as { code?: string } | undefined)?.code).toBe('55P03');
       expect(plain).toBe(1);
-      // С причиной lock-timeout: держатель отпускает после первой попытки.
+      // With the lock-timeout reason: the holder releases after the first attempt.
       const events: Array<[number, boolean]> = [];
       let attempts = 0;
       await transactionKeepingFailure(
@@ -992,13 +992,13 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('retry.on connection-before-work: обрыв на BEGIN повторяется, отказ сервера на BEGIN — нет', async () => {
+  it('retry.on connection-before-work: a break on BEGIN is retried, a server refusal on BEGIN is not', async () => {
     let beginFailures = 0;
     const dropped = new Error('Connection terminated unexpectedly');
     const pool = new Pool({ connectionString: database.url, max: 1 });
     pool.on('connect', (client: PoolClient) => {
       const original = client.query.bind(client) as (...args: unknown[]) => unknown;
-      // biome-ignore lint/suspicious/noExplicitAny: подмена перегруженного метода драйвера
+      // biome-ignore lint/suspicious/noExplicitAny: replacing an overloaded driver method
       (client as any).query = (...args: unknown[]): unknown => {
         if (args[0] === 'BEGIN' && beginFailures < 2) {
           beginFailures += 1;
@@ -1017,8 +1017,8 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
         { retry: { attempts: 3, backoffMs: 0, on: [RETRY_REASON.connectionBeforeWork] } },
       );
       expect([beginFailures, ran]).toEqual([2, 1]);
-      // Сервер ответил ERROR — это не обрыв, повтора нет.
-      const serverError = Object.assign(new Error('ошибка BEGIN'), { severity: 'ERROR', code: '22023' });
+      // The server answered ERROR: this is not a break, no retry.
+      const serverError = Object.assign(new Error('BEGIN error'), { severity: 'ERROR', code: '22023' });
       const pool2 = poolFailing({ begin: serverError });
       try {
         let tries = 0;
@@ -1047,11 +1047,11 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
     }
   });
 
-  it('retry.when — своя классификация поверх on; пустой on без when — отказ до соединения', async () => {
+  it('retry.when: own classification on top of on; an empty on without when: refused before connecting', async () => {
     const pool = poolFailing({});
     try {
       let attempts = 0;
-      const custom = new Error('временный отказ внешнего ключа');
+      const custom = new Error('a transient foreign key failure');
       const result = await transactionKeepingFailure(
         drizzle(pool),
         async () => {
@@ -1059,27 +1059,27 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
           if (attempts < 3) {
             throw custom;
           }
-          return 'третья';
+          return 'third';
         },
         { retry: { attempts: 3, backoffMs: 0, on: [], when: (error) => error === custom } },
       );
-      expect([result, attempts]).toEqual(['третья', 3]);
+      expect([result, attempts]).toEqual(['third', 3]);
       const before = { total: pool.totalCount, idle: pool.idleCount };
       await expect(
         transactionKeepingFailure(drizzle(pool), async () => 'x', { retry: { attempts: 2, on: [] } }),
-      ).rejects.toThrow('повторять нечего');
+      ).rejects.toThrow('nothing to retry');
       await expect(
         transactionKeepingFailure(drizzle(pool), async () => 'x', {
           retry: { attempts: 2, on: ['typo' as never] },
         }),
-      ).rejects.toThrow('неизвестные причины typo');
+      ).rejects.toThrow('unknown reasons typo');
       expect({ total: pool.totalCount, idle: pool.idleCount }).toEqual(before);
     } finally {
       await release(pool);
     }
   });
 
-  it('наблюдатель: ожидание соединения на каждую попытку; отказ наблюдателя транзакцию не роняет', async () => {
+  it('observer: waiting for a connection on every attempt; an observer failure does not bring the transaction down', async () => {
     const pool = poolFailing({});
     try {
       const waits: number[] = [];
@@ -1098,7 +1098,7 @@ describeDb('transactionKeepingFailure [нужен PG_TEST_URL]', () => {
           observer: {
             connectionAcquired: ({ waitMs }) => {
               waits.push(waitMs);
-              throw new Error('сломанный наблюдатель');
+              throw new Error('broken observer');
             },
           },
         },

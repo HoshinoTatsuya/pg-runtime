@@ -15,22 +15,22 @@ const describePooler = adminUrl && poolerUrl ? describe : describe.skip;
 
 jest.setTimeout(30_000);
 
-/** Значение параметра библиотеки по умолчанию базы — то, что видит свежая сессия. */
+/** The database default of the library setting: what a fresh session sees. */
 const DB_DEFAULT = 'db-default';
 
-/** Схема базы набора: параметр библиотеки с умолчанием на базе. */
+/** The schema of the suite database: a library setting with a default on the database. */
 const SETUP = [
   'CREATE TABLE rows (v int NOT NULL)',
   `DO $$BEGIN EXECUTE format('ALTER DATABASE %I SET lib.marker = %L', current_database(), '${DB_DEFAULT}'); END$$`,
 ];
 
-/** Работа пользователя оставляет параметр библиотеки в сессии в обход текстового фильтра. */
+/** The user's work leaves the library setting in the session, bypassing the text filter. */
 const LEAK_IN_DO = "DO $$BEGIN EXECUTE 'SELECT set_config(''lib.marker'', ''leaked'', ' || 'false)'; END$$";
 
 /**
- * Опции библиотеки-обёртки: свой параметр на транзакцию и его сброс в конце
- * работы. Переменная, а не литерал в вызове: набор компилируется и на коде без
- * опции — там она просто не действует (так снят «красный до правки»).
+ * The options of the wrapper library: its own setting for the transaction and its reset at the end
+ * of the work. A variable, not a literal in the call: the suite also compiles on code without
+ * the option, where it simply has no effect (that is how "red before the fix" was observed).
  */
 const libraryOptions = (transactionPooler: boolean) => ({
   transactionPooler,
@@ -38,7 +38,7 @@ const libraryOptions = (transactionPooler: boolean) => ({
   resetAppSettings: ['lib.marker'],
 });
 
-/** Библиотека-обёртка над `transactionKeepingFailure`: работа пользователя внутри её транзакции. */
+/** A wrapper library over `transactionKeepingFailure`: the user's work inside its transaction. */
 const withLibrary = <T>(
   pool: Pool,
   work: (client: PoolClient) => Promise<T>,
@@ -53,16 +53,16 @@ const withLibrary = <T>(
 };
 
 /**
- * `resetAppSettings` на настоящем PgBouncer в transaction mode: ОДНО серверное
- * соединение на базу, «сосед» — второй клиент пулера на том же серверном
- * соединении. Сценарий потребителя: библиотека-обёртка задаёт свой параметр на
- * транзакцию и в конце работы обязана сбросить его сессионное значение —
- * работа пользователя могла оставить его в обход текста (`EXECUTE` в DO), а
- * свои параметры сверка состояния не видит. До 0.7.1 сброс отвергал сам фильтр
- * пулера (`set_config(…, false)` в любой форме), и библиотеке оставалось ходить
- * мимо обёртки соединения.
+ * `resetAppSettings` on a real PgBouncer in transaction mode: ONE server
+ * connection per database, the "neighbour" is a second client of the pooler on the same server
+ * connection. The consumer scenario: a wrapper library sets its own setting for the
+ * transaction and at the end of the work must reset its session value:
+ * the user's work could have left it bypassing the text (`EXECUTE` in DO), and
+ * the state check does not see own settings. Before 0.7.1 the reset was rejected by the pooler
+ * filter itself (`set_config(…, false)` in any form), and the library had to go
+ * around the connection wrapper.
  */
-describePooler('resetAppSettings под PgBouncer [нужны PG_TEST_URL и PG_POOLER_URL]', () => {
+describePooler('resetAppSettings behind PgBouncer [requires PG_TEST_URL and PG_POOLER_URL]', () => {
   let database: { url: string; drop(): Promise<void> };
   let pool: Pool;
   let url: string;
@@ -79,7 +79,7 @@ describePooler('resetAppSettings под PgBouncer [нужны PG_TEST_URL и PG_
     await database?.drop();
   });
 
-  /** Запрос отдельным клиентом: `through` — пулер (сосед) или сервер напрямую (свежая сессия). */
+  /** A query by a separate client: `through` is the pooler (the neighbour) or the server directly (a fresh session). */
   const look = async (
     through: string,
     text: string,
@@ -97,7 +97,7 @@ describePooler('resetAppSettings под PgBouncer [нужны PG_TEST_URL и PG_
 
   const MARKER = "SELECT current_setting('lib.marker', true) AS marker";
 
-  it('сценарий потребителя: значение, оставленное работой в обход текста, до соседа не доходит — у соседа то же, что у свежей сессии', async () => {
+  it('the consumer scenario: a value left by the work bypassing the text does not reach the neighbour: the neighbour sees the same as a fresh session', async () => {
     let ourPid = 0;
     const outcome = await withLibrary(
       pool,
@@ -105,39 +105,39 @@ describePooler('resetAppSettings под PgBouncer [нужны PG_TEST_URL и PG_
         ourPid = (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]?.pid ?? 0;
         await client.query('INSERT INTO public.rows VALUES (1)');
         await client.query(LEAK_IN_DO);
-        return 'готово';
+        return 'done';
       },
       true,
     );
-    expect(outcome).toEqual({ value: 'готово' });
+    expect(outcome).toEqual({ value: 'done' });
     const seen = await look(url, `${MARKER}, (SELECT count(*)::int FROM public.rows) AS written`);
     const fresh = await look(database.url, MARKER);
-    // Сосед — на том же серверном соединении: иначе проверка ничего не доказывает.
+    // The neighbour is on the same server connection: otherwise the check proves nothing.
     expect(seen.pid).toBe(ourPid);
     expect(seen.row).toEqual({ marker: DB_DEFAULT, written: 1 });
     expect(fresh.row).toEqual({ marker: DB_DEFAULT });
   });
 
-  it('сброс не объявляет параметр, которого в сессии не было: у соседа NULL, как у свежей сессии', async () => {
-    const outcome = await withLibrary(pool, async () => 'готово', true, {
+  it('the reset does not declare a setting that was not in the session: the neighbour sees NULL, like a fresh session', async () => {
+    const outcome = await withLibrary(pool, async () => 'done', true, {
       localSettings: {},
       resetAppSettings: ['lib.never_set'],
     });
-    expect(outcome).toEqual({ value: 'готово' });
+    expect(outcome).toEqual({ value: 'done' });
     const seen = await look(url, "SELECT current_setting('lib.never_set', true) AS never");
     const fresh = await look(database.url, "SELECT current_setting('lib.never_set', true) AS never");
     expect([seen.row, fresh.row]).toEqual([{ never: null }, { never: null }]);
   });
 
-  // Двойник: та же форма сброса из работы пользователя — по-прежнему отказ фильтра,
-  // и опция библиотеки его не открывает.
+  // The counterpart: the same reset form from the user's work is still refused by the filter,
+  // and the library option does not open it.
   it.each([
     ['RESET lib.marker', []],
     ["SELECT set_config('lib.marker', NULL, false)", []],
     ["SELECT set_config('lib.marker', '', false)", []],
     ['SELECT set_config($1, NULL, $2)', ['lib.marker', false]],
   ])(
-    'работа пользователя с тем же сбросом (%s) — PoolerIncompatibleError, до сервера не дошло',
+    'the user work with the same reset (%s): PoolerIncompatibleError, it did not reach the server',
     async (text, values) => {
       let sent = false;
       const outcome = await withLibrary(
@@ -153,7 +153,7 @@ describePooler('resetAppSettings под PgBouncer [нужны PG_TEST_URL и PG_
     },
   );
 
-  it('сброс не маскирует сверку: параметр Postgres, оставленный в обход текста, — по-прежнему SessionStateLeakError', async () => {
+  it('the reset does not mask the check: a Postgres setting left bypassing the text is still SessionStateLeakError', async () => {
     const outcome = await withLibrary(
       pool,
       async (client) => {
@@ -176,17 +176,17 @@ describePooler('resetAppSettings под PgBouncer [нужны PG_TEST_URL и PG_
         }),
       ],
     ]);
-    // Свой параметр сброшен и здесь: сброс идёт до COMMIT, а сверка — после.
+    // The own setting is reset here too: the reset runs before COMMIT, and the check after it.
     expect((await look(url, MARKER)).row).toEqual({ marker: DB_DEFAULT });
   });
 
-  it('работа поймала отказ запроса и вернула успех: сброс в прерванной транзакции не подменяет CommitRolledBackError', async () => {
+  it('the work caught a query failure and returned success: the reset in an aborted transaction does not replace CommitRolledBackError', async () => {
     const outcome = await withLibrary(
       pool,
       async (client) => {
         await client.query('INSERT INTO public.rows VALUES (1)');
         await client.query('SELECT 1 / 0').catch(() => undefined);
-        return 'вернула успех';
+        return 'returned success';
       },
       true,
     );
@@ -196,10 +196,10 @@ describePooler('resetAppSettings под PgBouncer [нужны PG_TEST_URL и PG_
 });
 
 /**
- * Без пулера: тот же сброс на соединении пула (max=1 — следующая транзакция
- * получает то же соединение), отдельно и вместе с уборкой `resetSession`.
+ * Without a pooler: the same reset on a pool connection (max=1: the next transaction
+ * gets the same connection), on its own and together with the `resetSession` cleanup.
  */
-describeDb('resetAppSettings без пулера [нужен PG_TEST_URL]', () => {
+describeDb('resetAppSettings without a pooler [requires PG_TEST_URL]', () => {
   let database: { url: string; drop(): Promise<void> };
   let pool: Pool;
 
@@ -219,21 +219,21 @@ describeDb('resetAppSettings без пулера [нужен PG_TEST_URL]', () =
       return rows[0] as Record<string, unknown>;
     });
 
-  it('работа задала параметр библиотеки сессионно — следующий владелец соединения видит значение по умолчанию базы', async () => {
+  it('the work set the library setting at session level: the next owner of the connection sees the database default', async () => {
     pool = new Pool({ connectionString: database.url, max: 1 });
     const outcome = await withLibrary(
       pool,
       async (client) => {
         await client.query("SELECT set_config('lib.marker', 'leaked', false)");
-        return 'готово';
+        return 'done';
       },
       false,
     );
-    expect(outcome).toEqual({ value: 'готово' });
+    expect(outcome).toEqual({ value: 'done' });
     expect(await next()).toEqual({ marker: DB_DEFAULT, path: '"$user", public' });
   });
 
-  it('вместе с resetSession (базовая линия connect): параметры connect остаются, параметр библиотеки сброшен', async () => {
+  it('together with resetSession (the connect baseline): the connect settings stay, the library setting is reset', async () => {
     pool = new Pool({ connectionString: database.url, max: 1 });
     pool.on('connect', (client) => {
       client.query('SET search_path = pg_catalog, public').catch(() => undefined);
@@ -243,28 +243,28 @@ describeDb('resetAppSettings без пулера [нужен PG_TEST_URL]', () =
       async (client) => {
         await client.query("SELECT set_config('lib.marker', 'leaked', false)");
         await client.query("SET search_path = 'leaked'");
-        return 'готово';
+        return 'done';
       },
       false,
       { resetSession: true },
     );
-    expect(outcome).toEqual({ value: 'готово' });
+    expect(outcome).toEqual({ value: 'done' });
     expect(await next()).toEqual({ marker: DB_DEFAULT, path: 'pg_catalog, public' });
     expect(pool.totalCount).toBe(1);
   });
 
   it.each([
-    [['work_mem'], 'параметр Postgres без префикса'],
-    [['lib.'], 'неполное имя'],
-    [['lib.marker; DROP TABLE rows'], 'не имя'],
-    [[''], 'пустое имя'],
-    [[1], 'не строка'],
-    ['lib.marker', 'не массив'],
+    [['work_mem'], 'a Postgres setting without a prefix'],
+    [['lib.'], 'an incomplete name'],
+    [['lib.marker; DROP TABLE rows'], 'not a name'],
+    [[''], 'an empty name'],
+    [[1], 'not a string'],
+    ['lib.marker', 'not an array'],
   ] as const satisfies ReadonlyArray<readonly [unknown, string]>)(
-    'resetAppSettings %j (%s) — отказ до соединения',
+    'resetAppSettings %j (%s): refused before connecting',
     async (names, _why) => {
       pool = new Pool({ connectionString: database.url, max: 1 });
-      const outcome = await withLibrary(pool, async () => 'не дошло', false, { resetAppSettings: names });
+      const outcome = await withLibrary(pool, async () => 'not reached', false, { resetAppSettings: names });
       expect(outcome).toEqual({
         error: expect.objectContaining({ message: expect.stringContaining('resetAppSettings') }),
       });
@@ -272,11 +272,11 @@ describeDb('resetAppSettings без пулера [нужен PG_TEST_URL]', () =
     },
   );
 
-  it('под точкой сохранения — отказ: сброс посреди внешней транзакции снял бы её параметры', async () => {
+  it('under a savepoint: refused: a reset in the middle of the outer transaction would remove its settings', async () => {
     pool = new Pool({ connectionString: database.url, max: 1 });
     const outcome = await transactionKeepingFailure(drizzle(pool), async () => {
       const inner = { nested: 'savepoint' as const, resetAppSettings: ['lib.marker'] };
-      return transactionKeepingFailure(drizzle(pool), async () => 'не дошло', inner).then(
+      return transactionKeepingFailure(drizzle(pool), async () => 'not reached', inner).then(
         (value) => ({ value }),
         (error: unknown) => ({ error }),
       );

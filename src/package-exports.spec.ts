@@ -2,10 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
- * Карта exports — граница API: файл dist вне неё недоступен потребителю.
- * Каждый вход ведёт в существующий модуль исходников, typesVersions зеркалит
- * подпути для moduleResolution node10 (он exports не читает), а вход корня
- * совпадает с main/types для тех, кто читает только их.
+ * The exports map is the API boundary: a dist file outside it is unavailable to a consumer.
+ * Every entry leads to an existing source module, typesVersions mirrors
+ * the subpaths for moduleResolution node10 (it does not read exports), and the root entry
+ * matches main/types for those who read only them.
  */
 const ROOT = join(__dirname, '..');
 const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
@@ -21,10 +21,10 @@ interface Conditions {
   default: string;
 }
 
-/** Условия входа: одни (`types`/`default`) или раздельные для import (`.d.mts`) и require (`.d.ts`). */
+/** Entry conditions: a single set (`types`/`default`) or separate ones for import (`.d.mts`) and require (`.d.ts`). */
 const conditionsOf = (target: unknown): Conditions[] => {
   if (typeof target !== 'object' || target === null) {
-    throw new Error(`вход без условий: ${String(target)}`);
+    throw new Error(`entry without conditions: ${String(target)}`);
   }
   const record = target as Record<string, Conditions>;
   return 'import' in record
@@ -32,14 +32,14 @@ const conditionsOf = (target: unknown): Conditions[] => {
     : [target as Conditions];
 };
 
-describe('карта exports пакета', () => {
-  it('входы — ровно корень, объявленные подпути и package.json', () => {
+describe('the package exports map', () => {
+  it('the entries are exactly the root, the declared subpaths and package.json', () => {
     expect(Object.keys(manifest.exports).sort()).toEqual(
       ['.', './package.json', ...SUBPATHS.map((name) => `./${name}`)].sort(),
     );
   });
 
-  it('каждый вход ведёт в существующий модуль исходников; корень совпадает с main/types', () => {
+  it('every entry leads to an existing source module; the root matches main/types', () => {
     const targets = Object.entries(manifest.exports).filter(([key]) => key !== './package.json');
     for (const [, target] of targets) {
       for (const conditions of conditionsOf(target)) {
@@ -54,11 +54,11 @@ describe('карта exports пакета', () => {
     expect(targets.length).toBe(1 + SUBPATHS.length);
   });
 
-  it('ESM-потребителю — свои декларации .d.mts по условию import, CJS — .d.ts по require', () => {
-    // Пакет "type": "commonjs": без .d.mts ESM-потребитель читал .d.ts, drizzle из
-    // них резолвился в .d.cts, а у потребителя — в .d.ts, и withTenant(tx) давал
-    // TS2345. Сами .d.mts собирает scripts/emit-esm-types.cjs; доходят ли они до
-    // потребителя — проверяет scripts/consumer-matrix.sh.
+  it('an ESM consumer gets its own .d.mts declarations by the import condition, CJS gets .d.ts by require', () => {
+    // The package is "type": "commonjs": without .d.mts an ESM consumer read .d.ts, drizzle from
+    // them resolved to .d.cts, while in the consumer it resolved to .d.ts, and withTenant(tx) gave
+    // TS2345. The .d.mts files themselves are built by scripts/emit-esm-types.cjs; whether they reach
+    // the consumer is checked by scripts/consumer-matrix.sh.
     const targets = Object.entries(manifest.exports).filter(([key]) => key !== './package.json');
     const split = targets.filter(
       ([, target]) =>
@@ -73,7 +73,7 @@ describe('карта exports пакета', () => {
     }
   });
 
-  it('typesVersions зеркалит подпути', () => {
+  it('typesVersions mirrors the subpaths', () => {
     const mirrored = manifest.typesVersions?.['*'] ?? {};
     expect(Object.keys(mirrored).sort()).toEqual([...SUBPATHS].sort());
     for (const name of SUBPATHS) {

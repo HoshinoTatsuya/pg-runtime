@@ -1,8 +1,8 @@
 /**
- * Разбор `set_config(имя, значение, is_local)`: вызов (в том числе
- * `pg_catalog.set_config`), третий аргумент — литерал `true` или параметр `$n`
- * (с приведением к bool или без), и значения параметра, которые сервер читает
- * как true (регистр и пробелы по краям не важны).
+ * Parsing `set_config(name, value, is_local)`: the call (including
+ * `pg_catalog.set_config`), the third argument as the literal `true` or a `$n` parameter
+ * (with or without a cast to bool), and the parameter values the server reads
+ * as true (case and surrounding spaces do not matter).
  */
 export const SET_CONFIG_LOCAL = Object.freeze({
   call: /\bset_config\s*\(/gi,

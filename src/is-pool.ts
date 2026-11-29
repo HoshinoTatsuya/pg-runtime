@@ -1,10 +1,10 @@
 import type { Pool } from 'pg';
 
 /**
- * Пул pg — по форме (`connect`, `totalCount`, `idleCount`), а не
- * `instanceof Pool`: при двух копиях pg в монорепозитории (пакет и сервис)
- * класс у пула другой, и честный пул отвергался бы. Клиент (`Client`) формы
- * пула не имеет: у него нет счётчиков.
+ * A pg pool, by shape (`connect`, `totalCount`, `idleCount`), not
+ * `instanceof Pool`: with two copies of pg in a monorepo (the package and the service)
+ * the pool class is different, and an honest pool would be rejected. A client (`Client`) does not have
+ * the pool shape: it has no counters.
  */
 export function isPool(value: unknown): value is Pool {
   const candidate = value as { connect?: unknown; totalCount?: unknown; idleCount?: unknown } | null;

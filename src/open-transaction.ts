@@ -8,10 +8,10 @@ import { queryWithCeiling } from './query-with-ceiling';
 import type { OpenTransactionState } from './types/open-transaction-state.type';
 
 /**
- * Проверка соединения после работы вне транзакции пакета: открыта ли на нём
- * транзакция. Отдельным запросом без параметров (`OPEN_TRANSACTION_PROBE_SQL`)
- * и с потолком `ROLLBACK_TIMEOUT_MS`: не ответил — соединение уничтожено
- * (`onDestroy` до закрытия сокета).
+ * Checking the connection after work outside a package transaction: is a
+ * transaction open on it. With a separate parameterless query (`OPEN_TRANSACTION_PROBE_SQL`)
+ * and the `ROLLBACK_TIMEOUT_MS` ceiling: no answer means the connection is destroyed
+ * (`onDestroy` before the socket is closed).
  */
 export async function openTransaction(
   client: PoolClient,
@@ -41,7 +41,7 @@ export async function openTransaction(
   return {
     state: 'failed',
     error: new Error(
-      `${OPEN_TRANSACTION_PROBE_SQL}: ответ без логического in_tx — состояние соединения неизвестно`,
+      `${OPEN_TRANSACTION_PROBE_SQL}: answer without a boolean in_tx; the connection state is unknown`,
     ),
   };
 }

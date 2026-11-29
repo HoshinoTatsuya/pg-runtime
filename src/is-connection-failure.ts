@@ -2,10 +2,10 @@ import { SESSION_ENDING_SQLSTATE } from './constants/session-ending-sqlstate.con
 import { errorChain } from './error-chain';
 
 /**
- * Отказ — обрыв соединения, а не ответ сервера на запрос: серверного отказа
- * (`severity` + `code`) в цепочке нет вовсе (сокет, «Connection terminated»,
- * «not queryable»), либо он FATAL/PANIC, класса 08 или 57P01–57P03. Сервер,
- * ответивший ERROR, жив и сессию не закрыл.
+ * The failure is a connection break, not a server answer to a query: there is no server failure
+ * (`severity` + `code`) in the chain at all (socket, "Connection terminated",
+ * "not queryable"), or it is FATAL/PANIC, class 08 or 57P01–57P03. A server
+ * that answered ERROR is alive and did not close the session.
  */
 export function isConnectionFailure(error: unknown): boolean {
   const server = errorChain(error).find(

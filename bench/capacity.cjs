@@ -1,11 +1,11 @@
 'use strict';
 /**
- * Замер накладных расходов транзакции. Запуск:
+ * Measuring transaction overhead. Run:
  * `pnpm build && scripts/with-postgres.sh node bench/capacity.cjs`.
  *
- * Сравнивается с `db.transaction` drizzle на одной и той же работе (один
- * INSERT): что стоит библиотека сверх него, при какой параллельности, и во
- * что обходятся таймауты транзакции.
+ * Compared with drizzle's `db.transaction` on the same work (one
+ * INSERT): what the library costs on top of it, at what concurrency, and what
+ * the transaction timeouts cost.
  */
 const { performance } = require('node:perf_hooks');
 const { drizzle } = require('drizzle-orm/node-postgres');
@@ -33,18 +33,18 @@ async function measure(concurrency, total, body) {
     }),
   );
   const seconds = (performance.now() - started) / 1000;
-  return `${Math.round(total / seconds)}/с, p50 ${pct(latencies, 50).toFixed(2)} мс, p99 ${pct(latencies, 99).toFixed(2)} мс`;
+  return `${Math.round(total / seconds)}/s, p50 ${pct(latencies, 50).toFixed(2)} ms, p99 ${pct(latencies, 99).toFixed(2)} ms`;
 }
 
 async function main() {
   const url = process.env.PG_TEST_URL;
   if (!url) {
-    throw new Error('PG_TEST_URL не задан: запуск через scripts/with-postgres.sh');
+    throw new Error('PG_TEST_URL is not set: run through scripts/with-postgres.sh');
   }
   const pool = new Pool({ connectionString: url, max: 10 });
   const db = drizzle(pool);
-  // Пул, которому приложение задаёт параметры на connect: на нём уборка сессии
-  // (`resetSession`) к значениям по умолчанию и к состоянию после connect.
+  // A pool on which the application sets parameters on connect: session cleanup
+  // (`resetSession`) to the defaults and to the state after connect runs on it.
   const connectPool = new Pool({ connectionString: url, max: 10 });
   connectPool.on('connect', (client) => {
     client.query("SET search_path TO public; SET TIME ZONE 'UTC'; SET application_name = 'bench'").catch(() => undefined);
@@ -55,10 +55,10 @@ async function main() {
     await tx.execute(sql`INSERT INTO bench_rows (v) VALUES (1)`);
   };
   const variants = [
-    ['db.transaction drizzle (база)', () => db.transaction(work)],
+    ['drizzle db.transaction (baseline)', () => db.transaction(work)],
     ['transactionKeepingFailure', () => transactionKeepingFailure(db, work)],
     [
-      'transactionKeepingFailure + 3 таймаута',
+      'transactionKeepingFailure + 3 timeouts',
       () =>
         transactionKeepingFailure(db, work, {
           lockTimeoutMs: 2_000,
@@ -66,21 +66,21 @@ async function main() {
           idleInTransactionTimeoutMs: 60_000,
         }),
     ],
-    // Под пулером: фильтр текста и сверка состояния серверного соединения
-    // (снимок тем же сообщением, что BEGIN и COMMIT, — без лишних обращений).
+    // Behind a pooler: the text filter and the server connection state check
+    // (the snapshot in the same message as BEGIN and COMMIT, without extra round trips).
     ['transactionKeepingFailure + transactionPooler', () => transactionKeepingFailure(db, work, { transactionPooler: true })],
     [
-      'transactionKeepingFailure + transactionPooler без сверки',
+      'transactionKeepingFailure + transactionPooler without the check',
       () => transactionKeepingFailure(db, work, { transactionPooler: true, sessionStateCheck: false }),
     ],
-    // Уборка сессии: к значениям по умолчанию (`RESET ALL` и остальное одним
-    // запросом) и к состоянию после connect (то же + восстановление снимка,
-    // снимок — один раз на соединение тем же сообщением, что BEGIN).
-    ['resetSession, пул с connect: defaults', () => transactionKeepingFailure(connectDb, work, { resetSession: true, sessionBaseline: 'defaults' })],
-    ['resetSession, пул с connect: connect', () => transactionKeepingFailure(connectDb, work, { resetSession: true })],
+    // Session cleanup: to the defaults (`RESET ALL` and the rest in one
+    // query) and to the state after connect (the same + restoring the snapshot,
+    // the snapshot is taken once per connection in the same message as BEGIN).
+    ['resetSession, pool with connect: defaults', () => transactionKeepingFailure(connectDb, work, { resetSession: true, sessionBaseline: 'defaults' })],
+    ['resetSession, pool with connect: connect', () => transactionKeepingFailure(connectDb, work, { resetSession: true })],
   ];
   for (const concurrency of [1, 10, 50]) {
-    console.log(`## параллельно ${concurrency}, пул 10`);
+    console.log(`## concurrency ${concurrency}, pool 10`);
     for (const [label, body] of variants) {
       await measure(concurrency, 500, body);
       console.log(`${label}: ${await measure(concurrency, 3_000, body)}`);

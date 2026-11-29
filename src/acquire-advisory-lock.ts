@@ -7,18 +7,18 @@ import { destroyConnection } from './destroy-connection';
 import type { AdvisoryLockKeySql } from './types/advisory-lock-key-sql.type';
 
 /**
- * Взять advisory-лок опросом `pg_try_*` до потолка. Не `pg_advisory_lock` с
- * `lock_timeout`: тот пришлось бы ставить на сессию (и снимать) или на
- * транзакцию (и он ограничил бы все её ожидания), а опрос не трогает
- * параметров и прерывается отменой.
+ * Take an advisory lock by polling `pg_try_*` up to the ceiling. Not `pg_advisory_lock` with
+ * `lock_timeout`: that one would have to be set on the session (and reset) or on the
+ * transaction (where it would limit all its waits), while polling does not touch
+ * settings and is interrupted by cancellation.
  *
- * Каждый запрос опроса ждёт ответа не дольше остатка потолка (но не меньше
- * `TRANSACTION_DEFAULTS.ROLLBACK_TIMEOUT_MS`: запрос у самого потолка не
- * должен рвать исправное соединение), и отмена прерывает его тоже. Нет ответа
- * или отмена посреди запроса — неизвестно, взят ли лок на сервере, поэтому
- * соединение уничтожается (сервер снимет лок вместе с сессией), `onDestroy`
- * получает причину ДО закрытия сокета. Без этого замёрзшая сеть держала бы
- * вызов и соединение пула до таймаута TCP ОС — минуты поверх `timeoutMs`.
+ * Each polling query waits for an answer no longer than the rest of the ceiling (but not less than
+ * `TRANSACTION_DEFAULTS.ROLLBACK_TIMEOUT_MS`: a query right at the ceiling must
+ * not break a healthy connection), and cancellation interrupts it too. No answer
+ * or cancellation in the middle of a query means it is unknown whether the server took the lock, so
+ * the connection is destroyed (the server releases the lock together with the session), and `onDestroy`
+ * gets the cause BEFORE the socket is closed. Without this, a frozen network would hold the
+ * call and the pool connection until the OS TCP timeout, minutes on top of `timeoutMs`.
  */
 export async function acquireAdvisoryLock(
   client: PoolClient,
@@ -46,8 +46,8 @@ export async function acquireAdvisoryLock(
         () =>
           resolve({
             reason: new Error(
-              `advisory-лок ${key.label}: ${tryFunction} не ответил за ${Math.round(ceilingMs)} мс — ` +
-                'соединение уничтожено (лок, если взят, снимет сервер вместе с сессией); работа не запускалась',
+              `advisory lock ${key.label}: ${tryFunction} did not answer within ${Math.round(ceilingMs)} ms; ` +
+                'the connection is destroyed (the server releases the lock, if taken, together with the session); the work did not start',
             ),
           }),
         ceilingMs,
@@ -65,7 +65,7 @@ export async function acquireAdvisoryLock(
       }
     }
     if ('reason' in answer) {
-      // Отказ запроса после закрытия сокета — ожидаемый, его никто не ждёт.
+      // A query failure after the socket is closed is expected; nobody waits for it.
       pending.catch(() => undefined);
       onDestroy(answer.reason);
       destroyConnection(client);

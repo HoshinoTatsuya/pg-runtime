@@ -1,6 +1,6 @@
 /**
- * Отказ и его причины: сам, `cause` (wrapFailure кладёт исходную туда),
- * `driverError` — не глубже пяти звеньев (цикл в цепочке не вешает разбор).
+ * A failure and its causes: itself, `cause` (wrapFailure puts the original there),
+ * `driverError`, no deeper than five links (a cycle in the chain does not hang the analysis).
  */
 export function errorChain(error: unknown): unknown[] {
   const chain: unknown[] = [];

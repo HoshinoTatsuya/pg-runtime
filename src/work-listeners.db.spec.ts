@@ -10,13 +10,13 @@ const adminUrl = process.env.PG_TEST_URL;
 const describeDb = adminUrl ? describe : describe.skip;
 
 /**
- * Слушатели, которые работа поставила на выданное ей соединение и не сняла,
- * снимаются с концом работы: соединение возвращается в пул и уходит следующему
- * владельцу, и замыкание прошлой работы не должно получать его события (и не
- * должно копиться до MaxListenersExceededWarning). Слушатели пакета и пула —
- * не трогаются.
+ * Listeners that the work put on the connection handed to it and did not remove
+ * are removed when the work ends: the connection goes back to the pool and to the next
+ * owner, and a closure of a past work must not receive its events (and must not
+ * pile up to MaxListenersExceededWarning). The listeners of the package and the pool
+ * are not touched.
  */
-describeDb('слушатели работы снимаются с концом работы [нужен PG_TEST_URL]', () => {
+describeDb('work listeners are removed when the work ends [requires PG_TEST_URL]', () => {
   let database: { url: string; drop(): Promise<void> };
 
   beforeAll(async () => {
@@ -28,7 +28,7 @@ describeDb('слушатели работы снимаются с концом �
 
   const EVENTS = ['notice', 'error', 'end', 'notification'] as const;
   const counts = (client: PoolClient): number[] => EVENTS.map((event) => client.listenerCount(event));
-  /** Работа ставит по слушателю на каждое событие, разными методами, и не снимает. */
+  /** The work puts one listener on each event, by different methods, and does not remove them. */
   const leave = (client: PoolClient, heard: string[]): void => {
     client.on('notice', () => heard.push('notice'));
     client.addListener('error', () => heard.push('error'));
@@ -52,10 +52,10 @@ describeDb('слушатели работы снимаются с концом �
   };
 
   it.each([
-    ['вернулась', false],
-    ['бросила', true],
+    ['returned', false],
+    ['threw', true],
   ])(
-    'transactionKeepingFailure: работа %s — её слушатели сняты, слушатели пакета на месте',
+    'transactionKeepingFailure: the work %s: its listeners are removed, the package listeners are in place',
     async (_label, fails) => {
       await withPool(async (pool, connection) => {
         await transactionKeepingFailure(drizzle(pool), async () => undefined);
@@ -65,18 +65,18 @@ describeDb('слушатели работы снимаются с концом �
           leave(client, heard);
           expect(counts(connection())).toEqual(baseline.map((count) => count + 1));
           if (fails) {
-            throw new Error('отказ работы');
+            throw new Error('work failure');
           }
         }).catch(() => undefined);
         expect(pool.totalCount).toBe(1);
         expect(counts(connection())).toEqual(baseline);
-        connection().emit('notice', { message: 'чужой' });
+        connection().emit('notice', { message: 'foreign' });
         expect(heard).toEqual([]);
       });
     },
   );
 
-  it('точка сохранения: слушатели вложенной работы сняты с её концом, внешней — с концом внешней', async () => {
+  it('savepoint: the listeners of the nested work are removed at its end, those of the outer one at the end of the outer one', async () => {
     await withPool(async (pool, connection) => {
       await transactionKeepingFailure(drizzle(pool), async () => undefined);
       const baseline = counts(connection());
@@ -91,7 +91,7 @@ describeDb('слушатели работы снимаются с концом �
           },
           { nested: NESTED_TRANSACTION.savepoint },
         );
-        // Вложенная кончилась: её слушатели сняты, у внешней свой остался.
+        // The nested one ended: its listeners are removed, the outer one's own listener remains.
         expect(counts(connection())).toEqual(
           baseline.map((count, index) => (index === 0 ? count + 1 : count)),
         );
@@ -100,7 +100,7 @@ describeDb('слушатели работы снимаются с концом �
     });
   });
 
-  it('withSessionAdvisoryLock: слушатели работы сняты, соединение в пуле', async () => {
+  it('withSessionAdvisoryLock: the work listeners are removed, the connection is in the pool', async () => {
     await withPool(async (pool, connection) => {
       await withSessionAdvisoryLock(pool, 'work-listeners', async () => undefined, { timeoutMs: 1_000 });
       const baseline = counts(connection());
@@ -115,7 +115,7 @@ describeDb('слушатели работы снимаются с концом �
       );
       expect(pool.totalCount).toBe(1);
       expect(counts(connection())).toEqual(baseline);
-      connection().emit('notice', { message: 'чужой' });
+      connection().emit('notice', { message: 'foreign' });
       expect(heard).toEqual([]);
     });
   });

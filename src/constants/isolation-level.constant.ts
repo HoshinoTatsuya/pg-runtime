@@ -1,6 +1,6 @@
 import { deepFreeze } from '../deep-freeze';
 
-/** Уровни изоляции транзакции — значениями, а не строкой от вызывающего (она ушла бы в SQL). */
+/** Transaction isolation levels as values, not as a string from the caller (it would go into SQL). */
 export const ISOLATION_LEVEL = {
   readCommitted: 'READ COMMITTED',
   repeatableRead: 'REPEATABLE READ',

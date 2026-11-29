@@ -17,7 +17,7 @@ const describeDb = adminUrl ? describe : describe.skip;
 
 jest.setTimeout(30_000);
 
-/** Что видит транзакция на соединении: параметры каждого источника, роль, подписки, схема неквалифицированного имени. */
+/** What a transaction on the connection sees: the settings of each source, the role, the subscriptions, the schema of an unqualified name. */
 interface Seen {
   readonly searchPath: string;
   readonly timeZone: string;
@@ -47,18 +47,18 @@ const SEEN_SQL = `SELECT current_setting('search_path') AS "searchPath",
   (SELECT v FROM t) AS unqualified`;
 
 /**
- * Базовая линия уборки сессии (`resetSession` + `sessionBaseline`): параметры,
- * которые приложение задаёт соединению в `pool.on('connect')`, переживают
- * уборку, а сменённые работой — откатываются. Пул max=1: каждая следующая
- * транзакция получает то же соединение.
+ * The session cleanup baseline (`resetSession` + `sessionBaseline`): the settings
+ * that the application sets on a connection in `pool.on('connect')` survive
+ * the cleanup, and those changed by the work are rolled back. Pool max=1: every next
+ * transaction gets the same connection.
  *
- * Источники параметров (у каждого свой параметр, чтобы их нельзя было спутать):
- * стартовый пакет (`application_name`, `options: -c lock_timeout / app.start`),
+ * Setting sources (each has its own setting, so that they cannot be confused):
+ * the startup packet (`application_name`, `options: -c lock_timeout / app.start`),
  * `ALTER ROLE … SET work_mem`, `ALTER DATABASE … SET statement_timeout`,
  * connect (`SET search_path`, `SET TIME ZONE`, `SET ROLE`, `LISTEN`, `SET app.conn`),
- * работа (`set_config(…, false)` каждого из них).
+ * the work (`set_config(…, false)` of each of them).
  */
-describeDb('resetSession: базовая линия connect [нужен PG_TEST_URL]', () => {
+describeDb('resetSession: the connect baseline [requires PG_TEST_URL]', () => {
   const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
   const login = `bl_login_${suffix}`;
   const rls = `bl_rls_${suffix}`;
@@ -103,10 +103,10 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
     await admin.end();
   });
 
-  /** Стартовый пакет: `application_name` и `options` — у всех соединений набора. */
+  /** The startup packet: `application_name` and `options`, for all connections of the suite. */
   const STARTUP = { application_name: 'startup-app', options: '-c lock_timeout=13s -c app.start=s' };
 
-  /** Обработчик connect, как в документации pg-pool: запросы ставятся в очередь синхронно. */
+  /** A connect handler, as in the pg-pool documentation: the queries are queued synchronously. */
   const CONNECT_SQL = [
     'SET search_path TO app, public',
     "SET TIME ZONE 'Asia/Tokyo'",
@@ -115,22 +115,22 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
     "SET app.conn = 'c'",
   ];
 
-  /** Пул max=1 с обработчиком connect; `sent` — тексты всех запросов соединения. */
+  /** A pool of max=1 with a connect handler; `sent` holds the texts of all queries of the connection. */
   const poolWithConnect = (connectSql: readonly string[] = CONNECT_SQL) => {
     const pool = new Pool({ connectionString: loginUrl, max: 1, ...STARTUP });
     pools.push(pool);
     const sent: string[] = [];
-    // Уборка, которая не прошла, уничтожает соединение, а новое снова проходит
-    // connect — и выглядело бы восстановленным. Второе соединение — ошибка теста.
+    // A cleanup that failed destroys the connection, and a new one goes through
+    // connect again and would look restored. A second connection is a test error.
     const connectErrors: unknown[] = [];
     let connections = 0;
     pool.on('connect', (client: PoolClient) => {
       connections += 1;
       if (connections > 1) {
-        connectErrors.push(new Error(`соединение №${connections}: прежнее уничтожено`));
+        connectErrors.push(new Error(`connection #${connections}: the previous one was destroyed`));
       }
       const original = client.query.bind(client) as (...args: unknown[]) => unknown;
-      // biome-ignore lint/suspicious/noExplicitAny: подмена перегруженного метода драйвера
+      // biome-ignore lint/suspicious/noExplicitAny: replacing an overloaded driver method
       (client as any).query = (...args: unknown[]): unknown => {
         const first = args[0] as string | { text?: string };
         sent.push(typeof first === 'string' ? first : (first.text ?? ''));
@@ -152,7 +152,7 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
       options,
     );
 
-  /** Работа, сменившая параметр каждого источника и сессионное состояние. */
+  /** Work that changed the setting of each source and the session state. */
   const dirty = async (_tx: unknown, client: PoolClient): Promise<void> => {
     await client.query(
       `SELECT set_config('search_path', 'public', false), set_config('TimeZone', 'UTC', false),
@@ -165,7 +165,7 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
     await client.query('LISTEN work_ch');
   };
 
-  /** То, что видит соединение после connect, — до любой работы. */
+  /** What the connection sees after connect, before any work. */
   const CONNECT_STATE: Seen = {
     searchPath: 'app, public',
     timeZone: 'Asia/Tokyo',
@@ -182,7 +182,7 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
   };
   const connectState = (): Seen => ({ ...CONNECT_STATE, currentUser: rls });
 
-  /** Значения по умолчанию сессии того же пользователя с тем же стартовым пакетом — без connect. */
+  /** The session defaults of the same user with the same startup packet, without connect. */
   const defaultsState = async (): Promise<Seen> => {
     const client = new Client({ connectionString: loginUrl, ...STARTUP });
     await client.connect();
@@ -193,27 +193,27 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
     }
   };
 
-  it('находка: после уборки параметры connect на месте — неквалифицированное имя разрешается в ту же схему', async () => {
+  it('finding: after the cleanup the connect settings are in place: an unqualified name resolves to the same schema', async () => {
     const { pool, connectErrors } = poolWithConnect();
     expect(await seen(pool, { resetSession: true })).toEqual(connectState());
-    await transactionKeepingFailure(drizzle(pool), async () => 'чистая работа', { resetSession: true });
-    // Свой параметр, заданный на connect (`app.conn`), уборка вернуть не может:
-    // Postgres не показывает свои параметры в pg_settings — ограничение, названо в README.
+    await transactionKeepingFailure(drizzle(pool), async () => 'clean work', { resetSession: true });
+    // An own setting set on connect (`app.conn`) cannot be restored by the cleanup:
+    // Postgres does not show own settings in pg_settings; a limitation named in the README.
     expect(await seen(pool, { resetSession: true })).toEqual({ ...connectState(), appConnect: '' });
     expect([connectErrors, pool.totalCount]).toEqual([[], 1]);
   });
 
-  it('двойник: что сменила РАБОТА — уборка откатывает к состоянию после connect (и после успеха, и после отказа)', async () => {
+  it('counterpart: what the WORK changed is rolled back by the cleanup to the state after connect (both after a success and after a failure)', async () => {
     const { pool, connectErrors } = poolWithConnect();
     await transactionKeepingFailure(drizzle(pool), dirty, { resetSession: true });
-    // Свой параметр, заданный на connect (`app.conn`), уборка вернуть не может:
-    // Postgres не показывает свои параметры в pg_settings — ограничение, названо в README.
+    // An own setting set on connect (`app.conn`) cannot be restored by the cleanup:
+    // Postgres does not show own settings in pg_settings; a limitation named in the README.
     expect(await seen(pool)).toEqual({ ...connectState(), appConnect: '' });
     await transactionKeepingFailure(
       drizzle(pool),
       async (tx, client) => {
         await dirty(tx, client);
-        throw new Error('отказ работы');
+        throw new Error('work failure');
       },
       { resetSession: true },
     ).catch(() => undefined);
@@ -221,7 +221,7 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
     expect([connectErrors, pool.totalCount]).toEqual([[], 1]);
   });
 
-  it('без уборки то, что сменила работа, уезжает следующему владельцу (контроль: работа действительно меняет каждый параметр)', async () => {
+  it('without the cleanup what the work changed goes to the next owner (control: the work really changes every setting)', async () => {
     const { pool } = poolWithConnect();
     await transactionKeepingFailure(drizzle(pool), dirty);
     expect(await seen(pool)).toEqual({
@@ -240,10 +240,10 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
     });
   });
 
-  it("sessionBaseline: 'defaults' — к значениям по умолчанию сессии: стартовый пакет и ALTER ROLE/DATABASE остаются, connect теряется", async () => {
+  it("sessionBaseline: 'defaults' goes to the session defaults: the startup packet and ALTER ROLE/DATABASE stay, connect is lost", async () => {
     const { pool, connectErrors } = poolWithConnect();
     const defaults = await defaultsState();
-    // Контроль: значения по умолчанию отличаются от connect в каждом параметре connect.
+    // Control: the defaults differ from connect in every connect setting.
     expect(defaults).toEqual({
       ...connectState(),
       searchPath: '"$user", public',
@@ -261,14 +261,14 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
     expect([await seen(pool), connectErrors]).toEqual([defaults, []]);
   });
 
-  it('снимок — один раз на соединение, тем же сообщением, что BEGIN; без уборки и с defaults — ни одного', async () => {
+  it('the snapshot is taken once per connection, in the same message as BEGIN; without the cleanup and with defaults, none', async () => {
     const isSnapshot = (text: string): boolean => text.includes('pg_settings');
     const connect = poolWithConnect();
     for (let round = 0; round < 5; round += 1) {
       await transactionKeepingFailure(drizzle(connect.pool), dirty, { resetSession: true });
     }
     expect(connect.sent.filter(isSnapshot).map((text) => text.split(';')[0])).toEqual(['BEGIN']);
-    // Лишних обращений к базе нет: BEGIN (со снимком), работа, COMMIT, уборка — на каждую транзакцию.
+    // No extra round trips to the database: BEGIN (with the snapshot), the work, COMMIT, the cleanup, per transaction.
     expect(connect.sent.filter((text) => /^(BEGIN|COMMIT|CLOSE ALL)/.test(text)).length).toBe(15);
 
     const defaults = poolWithConnect();
@@ -282,7 +282,7 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
     expect([connect.connectErrors, defaults.connectErrors]).toEqual([[], []]);
   });
 
-  it('снимок — у каждого соединения свой: базовая линия одного соединения не переносится на другое', async () => {
+  it('every connection has its own snapshot: the baseline of one connection does not carry over to another', async () => {
     const first = poolWithConnect(['SET search_path TO app, public']);
     await transactionKeepingFailure(drizzle(first.pool), dirty, { resetSession: true });
     const second = poolWithConnect(["SET TIME ZONE 'Asia/Tokyo'"]);
@@ -297,7 +297,7 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
     expect([first.connectErrors, second.connectErrors]).toEqual([[], []]);
   });
 
-  it('значения с кавычками, $-метками и обратной косой восстанавливаются как были', async () => {
+  it('values with quotes, $-tags and backslashes are restored as they were', async () => {
     const name = String.raw`a = 'b$q$c\d$q`;
     const { pool, connectErrors } = poolWithConnect([
       `SET application_name = ${`'${name.replaceAll("'", "''")}'`}`,
@@ -320,11 +320,11 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
     expect([await read(), connectErrors]).toEqual([before, []]);
   });
 
-  it('LISTEN с connect переживает уборку: уведомление после неё доходит до соединения, канал работы снят', async () => {
+  it('LISTEN from connect survives the cleanup: a notification after it reaches the connection, the work channel is removed', async () => {
     const { pool, connectErrors } = poolWithConnect(['LISTEN "Conn Ch"']);
     await transactionKeepingFailure(drizzle(pool), dirty, { resetSession: true });
     const payloads: string[] = [];
-    // Работа получала защищённое соединение; уведомления приходят на соединение пула.
+    // The work got a protected connection; notifications arrive on the pool connection.
     const raw = await pool.connect();
     const received = new Promise<void>((resolve) => {
       raw.on('notification', (message) => {
@@ -336,26 +336,26 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
     const sender = new Client({ connectionString: database.url });
     await sender.connect();
     try {
-      // Канал работы — первым: будь он ещё подписан, его уведомление пришло бы раньше.
-      await sender.query(`NOTIFY work_ch, 'канал работы'`);
-      await sender.query(`NOTIFY "Conn Ch", 'после уборки'`);
+      // The work channel goes first: were it still subscribed, its notification would arrive earlier.
+      await sender.query(`NOTIFY work_ch, 'work channel'`);
+      await sender.query(`NOTIFY "Conn Ch", 'after cleanup'`);
     } finally {
       await sender.end();
     }
     await withinSeconds(10, received);
-    expect([payloads, connectErrors]).toEqual([['после уборки'], []]);
+    expect([payloads, connectErrors]).toEqual([['after cleanup'], []]);
   });
 
   it.each([
-    ['временная таблица', 'CREATE TEMP TABLE conn_tmp (x int)', SESSION_STATE_KIND.temporaryObject],
-    ['сессионный advisory-лок', 'SELECT pg_advisory_lock(5151)', SESSION_STATE_KIND.advisoryLock],
+    ['a temporary table', 'CREATE TEMP TABLE conn_tmp (x int)', SESSION_STATE_KIND.temporaryObject],
+    ['a session advisory lock', 'SELECT pg_advisory_lock(5151)', SESSION_STATE_KIND.advisoryLock],
     [
-      'курсор WITH HOLD',
+      'a WITH HOLD cursor',
       'BEGIN; DECLARE conn_cur CURSOR WITH HOLD FOR SELECT 1; COMMIT',
       SESSION_STATE_KIND.holdableCursor,
     ],
   ])(
-    '%s с connect: уборка к connect — отказ до работы (не тихая потеря), defaults — работает',
+    '%s from connect: cleanup to connect is refused before the work (not a silent loss), defaults works',
     async (_label, statement, kind) => {
       const refused = poolWithConnect([statement]);
       let ran = false;
@@ -368,7 +368,7 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
       ).catch((error: unknown) => error);
       expect([ran, (outcome as Error).message]).toEqual([false, expect.stringContaining(`${kind}: `)]);
       expect((outcome as Error).message).toContain(
-        'resetSession не вернёт соединение к состоянию после connect',
+        'resetSession cannot return the connection to its state after connect',
       );
 
       const allowed = poolWithConnect([statement]);
@@ -381,7 +381,7 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
     },
   );
 
-  it('SET SESSION AUTHORIZATION и SET ROLE с connect (пул суперпользователя): уборка возвращает обоих', async () => {
+  it('SET SESSION AUTHORIZATION and SET ROLE from connect (a superuser pool): the cleanup restores both', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     pools.push(pool);
     const connectErrors: unknown[] = [];
@@ -411,11 +411,11 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
       { resetSession: true },
     );
     expect(await users()).toEqual({ session: login, current: rls });
-    // Одно соединение на все транзакции: уборка прошла, а не соединение пересоздано.
+    // One connection for all transactions: the cleanup went through, the connection was not recreated.
     expect(connectErrors).toEqual(['connect']);
   });
 
-  it('подготовленный оператор с connect не мешает: уборка его не снимает', async () => {
+  it('a prepared statement from connect does not get in the way: the cleanup does not remove it', async () => {
     const { pool, connectErrors } = poolWithConnect(['PREPARE conn_stmt AS SELECT 41 + 1 AS n']);
     for (let round = 0; round < 2; round += 1) {
       const n = await transactionKeepingFailure(
@@ -428,14 +428,14 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
     expect(connectErrors).toEqual([]);
   });
 
-  it('sessionBaseline без resetSession, неизвестное значение, под точкой сохранения — отказ до соединения', async () => {
+  it('sessionBaseline without resetSession, an unknown value, under a savepoint: refused before connecting', async () => {
     const pool = new Pool({ connectionString: loginUrl, max: 1 });
     pools.push(pool);
     await expect(
       transactionKeepingFailure(drizzle(pool), async () => 'x', {
         sessionBaseline: SESSION_BASELINE.connect,
       }),
-    ).rejects.toThrow('sessionBaseline — только вместе с resetSession');
+    ).rejects.toThrow('sessionBaseline only together with resetSession');
     await expect(
       transactionKeepingFailure(drizzle(pool), async () => 'x', {
         resetSession: true,
@@ -452,7 +452,7 @@ describeDb('resetSession: базовая линия connect [нужен PG_TEST_
     expect(nested).toContain('sessionBaseline');
   });
 
-  it('transactionPooler: параметры connect — не утечка (они в обоих снимках), работа в обход текста — утечка', async () => {
+  it('transactionPooler: connect settings are not a leak (they are in both snapshots), work bypassing the text is a leak', async () => {
     const { pool } = poolWithConnect();
     for (let round = 0; round < 3; round += 1) {
       expect(await seen(pool, { transactionPooler: true })).toEqual(connectState());

@@ -1,6 +1,6 @@
 import { deepFreeze } from '../deep-freeze';
 
-/** Команды управления транзакцией; `rollback` — ещё и тег ответа COMMIT прерванной транзакции. */
+/** Transaction control commands; `rollback` is also the COMMIT response tag of an aborted transaction. */
 export const TRANSACTION_COMMAND = {
   begin: 'BEGIN',
   commit: 'COMMIT',

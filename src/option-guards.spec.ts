@@ -31,16 +31,16 @@ const rollbackNever = (): never => {
   throw new Error('rollback');
 };
 
-/** Проверки опций и классификации без базы: каждая — на форме, которую аудит назвал. */
-describe('опции и классификация отказов', () => {
-  it('localSettings: один параметр Postgres под двумя написаниями — отказ (имена без учёта регистра)', () => {
+/** Option and classification checks without a database: each one on the shape the audit named. */
+describe('options and failure classification', () => {
+  it('localSettings: one Postgres setting under two spellings: refused (names are case-insensitive)', () => {
     expect(() => localSettings({ lockTimeoutMs: 5, localSettings: { LOCK_TIMEOUT: '1s' } })).toThrow(
-      'задан и опцией таймаута или другим своим параметром (lock_timeout;',
+      'is also set by a timeout option or another own setting (lock_timeout;',
     );
     expect(() => localSettings({ localSettings: { 'app.X': '1', 'app.x': '2' } })).toThrow(
-      'задан и опцией таймаута или другим своим параметром (app.X;',
+      'is also set by a timeout option or another own setting (app.X;',
     );
-    // Двойник: разные параметры проходят.
+    // The counterpart: different settings pass.
     expect(localSettings({ lockTimeoutMs: 5, localSettings: { 'app.x': '1', 'app.y': '2' } })).toEqual([
       ['lock_timeout', '5ms'],
       ['app.x', '1'],
@@ -48,19 +48,19 @@ describe('опции и классификация отказов', () => {
     ]);
   });
 
-  it('withTenant: параметр из нескольких частей (app.context.tenant_id) принимается, без точки и с пустой частью — отказ', async () => {
+  it('withTenant: a setting of several parts (app.context.tenant_id) is accepted, without a dot and with an empty part: refused', async () => {
     const sent: SQL[] = [];
     const tx = { execute: async (query: SQL) => sent.push(query), rollback: rollbackNever };
     await withTenant(tx, 't1', 'app.context.tenant_id');
     await withTenant(tx, 't1', 'app.tenant_id');
     expect(sent).toHaveLength(2);
     for (const bad of ['tenant_id', 'app..tenant', 'app.', '.app', 'app.1x', 'app.x y']) {
-      await expect(withTenant(tx, 't1', bad)).rejects.toThrow('вида префикс.имя');
+      await expect(withTenant(tx, 't1', bad)).rejects.toThrow('must look like prefix.name');
     }
     expect(sent).toHaveLength(2);
   });
 
-  it("AdvisoryLockTimeoutError — 55P03: retry.on ['lock-timeout'] повторяет, по умолчанию — нет", () => {
+  it("AdvisoryLockTimeoutError is 55P03: retry.on ['lock-timeout'] retries, by default it does not", () => {
     const timeout = new AdvisoryLockTimeoutError('«job»', 100);
     expect(timeout.code).toBe('55P03');
     const lockTimeout = resolveRetry({ attempts: 2, on: [RETRY_REASON.lockTimeout] });
@@ -71,7 +71,7 @@ describe('опции и классификация отказов', () => {
     expect(isRetryable(timeout, TRANSACTION_STAGE.work, resolveRetry({ attempts: 2 }))).toBe(false);
   });
 
-  it('connectAbortable: соединение пришло после отмены, а его возврат упал — без unhandled rejection', async () => {
+  it('connectAbortable: the connection arrived after cancellation and its release failed: no unhandled rejection', async () => {
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown): void => {
       unhandled.push(reason);
@@ -87,8 +87,8 @@ describe('опции и классификация отказов', () => {
       } as unknown as Pool;
       const controller = new AbortController();
       const pending = connectAbortable(pool, controller.signal);
-      controller.abort(new Error('отмена'));
-      await expect(pending).rejects.toThrow('отмена');
+      controller.abort(new Error('cancelled'));
+      await expect(pending).rejects.toThrow('cancelled');
       let released = 0;
       deliver({
         release: () => {
@@ -96,7 +96,7 @@ describe('опции и классификация отказов', () => {
           throw new Error('release called on already released client');
         },
       } as unknown as PoolClient);
-      // Два оборота цикла: возврат позднего соединения и разбор необработанных отказов.
+      // Two loop turns: the release of the late connection and the processing of unhandled rejections.
       await new Promise((resolve) => setImmediate(resolve));
       await new Promise((resolve) => setImmediate(resolve));
       expect([released, unhandled]).toEqual([1, []]);
@@ -105,8 +105,8 @@ describe('опции и классификация отказов', () => {
     }
   });
 
-  it('errorChain — не глубже пяти звеньев: цикл не вешает разбор, цепочка обёрток 2–3 звена укладывается', () => {
-    const looped = new Error('цикл') as Error & { cause?: unknown };
+  it('errorChain is no deeper than five links: a loop does not hang the walk, a chain of 2-3 wrappers fits', () => {
+    const looped = new Error('loop') as Error & { cause?: unknown };
     looped.cause = looped;
     expect(errorChain(looped)).toHaveLength(5);
     const server = Object.assign(new Error('deadlock'), { code: '40P01' });
@@ -118,57 +118,57 @@ describe('опции и классификация отказов', () => {
     ]);
   });
 
-  it('строку «ключ=значение» pg не разбирает как параметры: statement_timeout из неё не уходит серверу', () => {
+  it('pg does not parse a "key=value" string as parameters: statement_timeout from it is not sent to the server', () => {
     const client = new Client({ connectionString: 'host=localhost statement_timeout=5000 dbname=x' });
     const startup = (client as unknown as { getStartupConf(): Record<string, unknown> }).getStartupConf();
     expect(startup.statement_timeout).toBeUndefined();
     expect(startup.database).toBe('host=localhost statement_timeout=5000 dbname=x');
-    // Контроль: та же настройка URL-строкой уходит.
+    // Control: the same setting as a URL string is sent.
     const url = new Client({ connectionString: 'postgres://u@h/db?statement_timeout=5000' });
     expect(
       (url as unknown as { getStartupConf(): Record<string, unknown> }).getStartupConf().statement_timeout,
     ).toBe('5000');
   });
 
-  it('withTenant: корневой клиент (без rollback) — отказ до запроса: контекст на транзакцию ему не задать', async () => {
+  it('withTenant: the root client (without rollback): refused before the query: a transaction-level context cannot be set on it', async () => {
     const sent: SQL[] = [];
     const root = { execute: async (query: SQL) => sent.push(query) };
-    await expect(withTenant(root as never, 't1')).rejects.toThrow('withTenant: нужна транзакция');
+    await expect(withTenant(root as never, 't1')).rejects.toThrow('withTenant: a transaction is required');
     expect(sent).toEqual([]);
   });
 
   it.each([
     ['NUL', 't\u00001'],
-    ['непарный суррогат', 't\ud800'],
+    ['a lone surrogate', 't\ud800'],
   ])(
-    'withTenant: идентификатор арендатора с %s — RangeError до запроса (сервер отверг бы или молча заменил)',
+    'withTenant: a tenant identifier with %s: RangeError before the query (the server would reject it or silently replace it)',
     async (_name, tenant) => {
       const sent: SQL[] = [];
       const tx = { execute: async (query: SQL) => sent.push(query), rollback: rollbackNever };
       await expect(withTenant(tx, tenant)).rejects.toThrow(RangeError);
-      await expect(withTenant(tx, tenant)).rejects.toThrow('withTenant: идентификатор арендатора');
+      await expect(withTenant(tx, tenant)).rejects.toThrow('withTenant: the tenant identifier');
       expect(sent).toEqual([]);
     },
   );
 
   it.each([
     ['NUL', 'a\u0000b'],
-    ['непарный суррогат', 'a\udc00'],
-  ])('localSettings: значение с %s — RangeError с именем параметра до соединения', (_name, value) => {
+    ['a lone surrogate', 'a\udc00'],
+  ])('localSettings: a value with %s: RangeError with the setting name before connecting', (_name, value) => {
     expect(() => localSettings({ localSettings: { 'app.x': value } })).toThrow(RangeError);
     expect(() => localSettings({ localSettings: { 'app.x': value } })).toThrow('localSettings.app.x');
   });
 
   it.each([
     ['NUL', 'job\u0000a'],
-    ['непарный суррогат', 'job\ud800'],
-  ])('ключ advisory-лока с %s — отказ до соединения', (_name, key) => {
+    ['a lone surrogate', 'job\ud800'],
+  ])('an advisory lock key with %s: refused before connecting', (_name, key) => {
     expect(() => advisoryLockKeySql(key)).toThrow(RangeError);
-    expect(() => advisoryLockKeySql(key)).toThrow('withAdvisoryLock: ключ');
+    expect(() => advisoryLockKeySql(key)).toThrow('withAdvisoryLock: the key');
   });
 
-  it('два ключа с разными непарными суррогатами не становятся одним локом: оба — отказ', () => {
-    // Драйвер кодирует непарный суррогат в U+FFFD: «job\ud800» и «job\udbff» дали бы один лок.
+  it('two keys with different lone surrogates do not become one lock: both are refused', () => {
+    // The driver encodes a lone surrogate as U+FFFD: "job\ud800" and "job\udbff" would give one lock.
     expect(Buffer.from('job\ud800').equals(Buffer.from('job\udbff'))).toBe(true);
     expect(() => advisoryLockKeySql('job\ud800')).toThrow(RangeError);
     expect(() => advisoryLockKeySql('job\udbff')).toThrow(RangeError);
@@ -178,22 +178,22 @@ describe('опции и классификация отказов', () => {
   it.each([
     ['null', null],
     ['undefined', undefined],
-  ])('база %s — понятный отказ, а не TypeError чтения $client', async (_name, db) => {
+  ])('database %s: a clear refusal, not a TypeError reading $client', async (_name, db) => {
     const work = async (): Promise<string> => 'x';
     await expect(transactionKeepingFailure(db as never, work)).rejects.toThrow(
-      'transactionKeepingFailure: база обязана быть над пулом pg',
+      'transactionKeepingFailure: the database must be over a pg pool',
     );
     await expect(withAdvisoryLock(db as never, 'k', work, { timeoutMs: 100 })).rejects.toThrow(
-      'transactionKeepingFailure: база обязана быть над пулом pg',
+      'transactionKeepingFailure: the database must be over a pg pool',
     );
     await expect(withSessionAdvisoryLock(db as never, 'k', work, { timeoutMs: 100 })).rejects.toThrow(
-      'withSessionAdvisoryLock: база обязана быть пулом pg',
+      'withSessionAdvisoryLock: the database must be a pg pool',
     );
-    expect(() => assertPoolerCompatible(db as never)).toThrow('assertPoolerCompatible: ожидается пул pg');
-    expect(() => poolStats(db as never)).toThrow('ожидается пул pg');
+    expect(() => assertPoolerCompatible(db as never)).toThrow('assertPoolerCompatible: expected a pg pool');
+    expect(() => poolStats(db as never)).toThrow('expected a pg pool');
   });
 
-  it('safeText и ошибки пакета: значение без прототипа, бросающий toPrimitive и геттер message не ломают сборку сообщения', () => {
+  it('safeText and package errors: a prototype-less value, a throwing toPrimitive and a message getter do not break building the message', () => {
     const bare = Object.create(null) as object;
     const hostile = {
       [Symbol.toPrimitive]: () => {
@@ -210,7 +210,7 @@ describe('опции и классификация отказов', () => {
       '[object Object]',
       '[object Object]',
     ]);
-    expect(safeText(new Error('текст'))).toBe('текст');
+    expect(safeText(new Error('text'))).toBe('text');
     expect(safeText(42)).toBe('42');
     const asError = toError(bare);
     expect([asError instanceof Error, asError.message, asError.cause]).toEqual([
@@ -219,7 +219,7 @@ describe('опции и классификация отказов', () => {
       bare,
     ]);
     expect(new TransactionRetryAbortedError(bare, hostile).message).toBe(
-      'повтор транзакции отменён ([object Object]); последний отказ: [object Object]',
+      'transaction retry cancelled ([object Object]); last failure: [object Object]',
     );
     expect(new TransactionConnectionLostError('work', bare).message).toContain('[object Object]');
     expect(new CommitOutcomeUnknownError(bare).message).toContain('[object Object]');
@@ -227,8 +227,8 @@ describe('опции и классификация отказов', () => {
     expect(new TransactionCallbackError('retry.when', bare, hostile).message).toContain('[object Object]');
   });
 
-  it('retry.when бросил — TransactionCallbackError из isRetryable, исходный отказ в cause', () => {
-    const failure = new Error('отказ попытки');
+  it('retry.when threw: TransactionCallbackError from isRetryable, the original failure in cause', () => {
+    const failure = new Error('attempt failure');
     const broken = new Error('when');
     const retry = resolveRetry({
       attempts: 2,
@@ -250,7 +250,7 @@ describe('опции и классификация отказов', () => {
     ]);
   });
 
-  it('sqlCode: тысячи $$-строк — работа проверки «место кода» линейна по длине текста (считаются символы, поданные регулярке, а не время)', () => {
+  it('sqlCode: thousands of $$ strings: the "code position" check is linear in the text length (counting characters fed to the regex, not time)', () => {
     const scanned = (count: number): number => {
       const text = `SELECT ${Array.from({ length: count }, (_, i) => `$$s${i}$$`).join(', ')}`;
       const original = RegExp.prototype.test;
@@ -269,13 +269,13 @@ describe('опции и классификация отказов', () => {
       }
       return total / text.length;
     };
-    // Символов регулярке на символ текста: при 750 и 7500 строках — одинаково мало.
-    // Квадратичная проверка по всему накопленному выводу даёт сотни и тысячи.
+    // Regex characters per text character: at 750 and 7500 strings, equally few.
+    // A quadratic check over the whole accumulated output gives hundreds and thousands.
     expect(scanned(750)).toBeLessThan(5);
     expect(scanned(7500)).toBeLessThan(5);
   });
 
-  it('codeTail: «место кода» по хвосту совпадает с проверкой по всему тексту (с длинными пробелами, LANGUAGE и границей слова)', () => {
+  it('codeTail: the "code position" by the tail matches the check over the whole text (with long spaces, LANGUAGE and a word boundary)', () => {
     const outs = [
       'DO ',
       'DO',

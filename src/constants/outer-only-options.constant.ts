@@ -1,6 +1,6 @@
 import type { TransactionOptions } from '../types/transaction-options.type';
 
-/** Опции уровня транзакции: под точкой сохранения они принадлежат внешней. */
+/** Transaction-level options: under a savepoint they belong to the outer transaction. */
 export const OUTER_ONLY_OPTIONS = [
   'isolationLevel',
   'readOnly',

@@ -7,138 +7,138 @@ import type { TransactionStage } from './transaction-stage.type';
 
 export interface TransactionOptions {
   /**
-   * Во что превратить отказ перед тем, как бросить. По умолчанию — исходная
-   * ошибка как есть. Проекту, который ждёт отказ в форме TypeORM
-   * `QueryFailedError`, сюда — своя фабрика.
+   * What to turn a failure into before throwing it. By default, the original
+   * error as is. A project that expects failures in the shape of TypeORM
+   * `QueryFailedError` passes its own factory here.
    */
   readonly wrapFailure?: (stage: TransactionStage, error: unknown) => unknown;
-  /** Уровень изоляции (по умолчанию — уровень сервера, обычно READ COMMITTED). */
+  /** Isolation level (default: the server's level, usually READ COMMITTED). */
   readonly isolationLevel?: (typeof ISOLATION_LEVEL)[keyof typeof ISOLATION_LEVEL];
-  /** `READ ONLY`: запись в транзакции — отказ сервера. */
+  /** `READ ONLY`: a write in the transaction is refused by the server. */
   readonly readOnly?: boolean;
   /**
-   * `DEFERRABLE`. Действует только в SERIALIZABLE READ ONLY; в остальных режимах
-   * Postgres принимает его молча и не применяет (проверено на 17: `BEGIN
-   * DEFERRABLE` под READ COMMITTED — без ошибки). До BEGIN не проверяется
-   * намеренно: уровень и режим могут прийти из `default_transaction_*`
-   * сервера или роли, и тогда тот же `BEGIN DEFERRABLE` действует.
+   * `DEFERRABLE`. Takes effect only in SERIALIZABLE READ ONLY; in other modes
+   * Postgres accepts it silently and does not apply it (checked on 17: `BEGIN
+   * DEFERRABLE` under READ COMMITTED gives no error). Deliberately not checked
+   * before BEGIN: the level and mode may come from the server's or role's
+   * `default_transaction_*`, and then the same `BEGIN DEFERRABLE` takes effect.
    */
   readonly deferrable?: boolean;
-  /** Потолки транзакции (`SET LOCAL` через set_config), мс; целые > 0 и ≤ POSTGRES_LIMIT.MAX_TIMEOUT_MS. */
+  /** Transaction ceilings (`SET LOCAL` via set_config), ms; integers > 0 and ≤ POSTGRES_LIMIT.MAX_TIMEOUT_MS. */
   readonly lockTimeoutMs?: number;
   readonly statementTimeoutMs?: number;
   /**
-   * Потолок простоя транзакции: работа, зависшая на внешнем вызове внутри
-   * транзакции, держала бы соединение пула и блокировки строк бессрочно —
-   * сервер прервёт сессию, и соединение будет уничтожено.
+   * Transaction idle ceiling: work stuck on an external call inside the
+   * transaction would hold the pool connection and row locks indefinitely;
+   * the server aborts the session, and the connection is destroyed.
    */
   readonly idleInTransactionTimeoutMs?: number;
   /**
-   * Повтор ВСЕЙ транзакции: по умолчанию на 40001 (serialization_failure) и
-   * 40P01 (deadlock_detected), причины — `retry.on` (`RETRY_REASON`) и
-   * `retry.when`. Выключен, пока не задан: работа обязана быть идемпотентной
-   * (повтор выполнит её заново целиком). Пауза между попытками —
-   * `backoffMs × 2^попытка` со случайной добавкой (full jitter).
+   * Retry of the WHOLE transaction: by default on 40001 (serialization_failure) and
+   * 40P01 (deadlock_detected); reasons are `retry.on` (`RETRY_REASON`) and
+   * `retry.when`. Off until set: the work must be idempotent
+   * (a retry runs it again in full). The pause between attempts is
+   * `backoffMs × 2^attempt` with a random addition (full jitter).
    */
   readonly retry?: RetryOptions;
   /**
-   * Отмена (SIGTERM пода, дедлайн запроса): отменённый вызов не берёт
-   * соединение и не шлёт BEGIN, ожидание свободного соединения пула и пауза
-   * между повторами прерываются — наружу `signal.reason`. Идущую попытку не
-   * прерывает: работа, которой это нужно, слушает тот же сигнал сама.
+   * Cancellation (pod SIGTERM, request deadline): a cancelled call does not take
+   * a connection and does not send BEGIN; waiting for a free pool connection and the pause
+   * between retries are interrupted, and `signal.reason` is thrown. A running attempt is not
+   * interrupted: work that needs that listens to the same signal itself.
    */
   readonly signal?: AbortSignal;
   /**
-   * Свои параметры транзакции (`set_config(имя, значение, true)`) — тем же
-   * запросом, что таймауты: контекст RLS (`{ 'app.tenant_id': id }`) без
-   * лишнего обращения к базе. Только на транзакцию: следующему владельцу
-   * соединения (и соседу под пулером) не достаются.
+   * Own transaction settings (`set_config(name, value, true)`) in the same
+   * query as the timeouts: an RLS context (`{ 'app.tenant_id': id }`) without
+   * an extra round trip to the database. Transaction-only: the next owner of the
+   * connection (and a neighbour behind the pooler) does not get them.
    */
   readonly localSettings?: Readonly<Record<string, string>>;
   /**
-   * Свои параметры (`префикс.имя`), которые в конце работы, до COMMIT,
-   * возвращаются к значению по умолчанию сессии (`set_config(имя, NULL, false)`
-   * — как `RESET`: значение `ALTER ROLE/DATABASE … SET` или стартового пакета).
-   * Для библиотеки-обёртки, задающей свой параметр на транзакцию: работа могла
-   * оставить его сессионно в обход текстового фильтра пулера (`EXECUTE` в DO,
-   * функция), а свои параметры сверка `transactionPooler` не видит — без сброса
-   * значение досталось бы соседу. Сброс шлёт сам пакет, мимо фильтра: из работы
-   * та же форма — по-прежнему `PoolerIncompatibleError`. Параметр, которого в
-   * сессии нет, не объявляется. Работа поймала отказ и транзакция прервана —
-   * сброс пропускается (ROLLBACK снимет её сессионные значения сам). Отложенные
-   * триггеры (`DEFERRABLE INITIALLY DEFERRED`) при COMMIT видят уже сброшенное
-   * значение. Под точкой сохранения — отказ: сброс посреди внешней транзакции
-   * снял бы её параметры.
+   * Own settings (`prefix.name`) that are reset to the session default at the end
+   * of the work, before COMMIT (`set_config(name, NULL, false)`
+   * — like `RESET`: the value from `ALTER ROLE/DATABASE … SET` or the startup packet).
+   * For a wrapper library that sets its own setting per transaction: the work could
+   * have left it at session level past the pooler's text filter (`EXECUTE` in DO,
+   * a function), and the `transactionPooler` check does not see own settings; without the reset
+   * the value would go to a neighbour. The reset is sent by the package itself, past the filter: from the work
+   * the same form is still a `PoolerIncompatibleError`. A setting that does not
+   * exist in the session is not declared. If the work caught a failure and the transaction is aborted,
+   * the reset is skipped (ROLLBACK removes its session values itself). Deferred
+   * triggers (`DEFERRABLE INITIALLY DEFERRED`) see the already reset value at COMMIT.
+   * Under a savepoint: refused, since a reset in the middle of the outer transaction
+   * would remove its settings.
    */
   readonly resetAppSettings?: readonly string[];
   /**
-   * Вызов внутри работы другой транзакции того же пула: по умолчанию отказ
-   * (`NestedTransactionError`), `NESTED_TRANSACTION.savepoint` — точка
-   * сохранения во внешней транзакции. Под точкой сохранения опции уровня
-   * транзакции (изоляция, режим, таймауты, свои параметры, повтор) — отказ:
-   * они принадлежат внешней.
+   * A call inside the work of another transaction of the same pool: refused by default
+   * (`NestedTransactionError`); `NESTED_TRANSACTION.savepoint` makes it a
+   * savepoint in the outer transaction. Under a savepoint, transaction-level options
+   * (isolation, mode, timeouts, own settings, retry) are refused:
+   * they belong to the outer transaction.
    */
   readonly nested?: NestedTransaction;
   /**
-   * Потолок ROLLBACK и уборки сессии, мс (по умолчанию
-   * `TRANSACTION_DEFAULTS.ROLLBACK_TIMEOUT_MS`): «молчащее» соединение
-   * уничтожается по нему, а не держит слот пула до таймаута TCP.
+   * Ceiling for ROLLBACK and session cleanup, ms (default
+   * `TRANSACTION_DEFAULTS.ROLLBACK_TIMEOUT_MS`): a "silent" connection
+   * is destroyed by it instead of holding a pool slot until the TCP timeout.
    */
   readonly rollbackTimeoutMs?: number;
   /**
-   * Убрать сессионное состояние работы перед возвратом соединения в пул
-   * (`SET` без LOCAL, `LISTEN`, сессионные advisory-локи, временные таблицы,
-   * курсоры WITH HOLD) — одним запросом после конца транзакции. Без опции оно
-   * уезжает следующему владельцу соединения. Не сработала — соединение
-   * уничтожается. К какому состоянию — `sessionBaseline` (по умолчанию к
-   * состоянию после connect).
+   * Clean up the work's session state before returning the connection to the pool
+   * (`SET` without LOCAL, `LISTEN`, session advisory locks, temporary tables,
+   * WITH HOLD cursors) in one query after the transaction ends. Without the option it
+   * goes to the next owner of the connection. If it fails, the connection is
+   * destroyed. Which state to return to: `sessionBaseline` (by default the
+   * state after connect).
    */
   readonly resetSession?: boolean;
   /**
-   * Базовая линия `resetSession` (`SESSION_BASELINE`):
-   *  - `connect` (по умолчанию) — к состоянию, в котором соединение пришло в
-   *    первую транзакцию с `resetSession`: то, что задал `pool.on('connect')`
-   *    (`SET search_path`, `SET TIME ZONE`, `SET ROLE`, `LISTEN`), остаётся,
-   *    а то, что сменила работа, откатывается. Снимок — один раз на соединение,
-   *    тем же сообщением, что BEGIN (лишнего обращения к базе нет). На
-   *    соединении после connect уже есть временный объект, курсор WITH HOLD или
-   *    сессионный advisory-лок — отказ: уборка сняла бы их безвозвратно;
-   *  - `defaults` — к значениям по умолчанию сессии (`RESET ALL`): остаются
-   *    параметры старта сессии и `ALTER ROLE/DATABASE … SET`, заданное на
-   *    connect теряется.
-   * Без `resetSession` — отказ.
+   * Baseline for `resetSession` (`SESSION_BASELINE`):
+   *  - `connect` (default): back to the state the connection had when it entered
+   *    its first transaction with `resetSession`: what `pool.on('connect')` set
+   *    (`SET search_path`, `SET TIME ZONE`, `SET ROLE`, `LISTEN`) stays,
+   *    and what the work changed is rolled back. The snapshot is taken once per connection,
+   *    in the same message as BEGIN (no extra round trip to the database). If the
+   *    connection already has a temporary object, a WITH HOLD cursor or a
+   *    session advisory lock after connect: refused, since cleanup would remove them irreversibly;
+   *  - `defaults`: back to the session defaults (`RESET ALL`): the session startup
+   *    parameters and `ALTER ROLE/DATABASE … SET` stay, what was set on
+   *    connect is lost.
+   * Without `resetSession`: refused.
    */
   readonly sessionBaseline?: SessionBaseline;
   /**
-   * Соединение идёт через пулер в transaction mode (PgBouncer, Odyssey). Два рубежа:
-   *  - до отправки: запросы работы с сессионным состоянием (`SET` без LOCAL,
-   *    `RESET`, `LISTEN`, `PREPARE`/`DEALLOCATE`, `DISCARD`, `LOAD`, курсор WITH
-   *    HOLD, временные объекты без ON COMMIT DROP, сессионный advisory-лок,
-   *    `set_config` с `is_local`, не доказанным как true — в том числе
-   *    параметром `$n` со значением false) и именованные подготовленные
-   *    операторы — отказ `PoolerIncompatibleError`. По тексту запроса;
-   *  - после транзакции: состояние серверного соединения (параметры сессии,
-   *    роль, временные объекты, курсоры WITH HOLD, подготовленные операторы,
-   *    LISTEN, сессионные advisory-локи) сверяется со снимком в начале —
-   *    разница `SessionStateLeakError`. Не зависит от текста: ловит DO-блок,
-   *    функцию, `EXECUTE`. Первый запрос транзакции — снимок, поэтому
-   *    `SET TRANSACTION ISOLATION LEVEL`/`SNAPSHOT` в работе отвергнет сервер:
-   *    уровень изоляции — опцией `isolationLevel`.
-   * Проверку настроек пула на старте делает `assertPoolerCompatible`.
+   * The connection goes through a pooler in transaction mode (PgBouncer, Odyssey). Two lines of defence:
+   *  - before sending: work queries with session state (`SET` without LOCAL,
+   *    `RESET`, `LISTEN`, `PREPARE`/`DEALLOCATE`, `DISCARD`, `LOAD`, a WITH
+   *    HOLD cursor, temporary objects without ON COMMIT DROP, a session advisory lock,
+   *    `set_config` with `is_local` not proven to be true, including
+   *    a `$n` parameter with the value false) and named prepared
+   *    statements are refused with `PoolerIncompatibleError`. Based on the query text;
+   *  - after the transaction: the state of the server connection (session settings,
+   *    role, temporary objects, WITH HOLD cursors, prepared statements,
+   *    LISTEN, session advisory locks) is compared with the snapshot at the start;
+   *    a difference is a `SessionStateLeakError`. Does not depend on the text: it catches a DO block,
+   *    a function, `EXECUTE`. The first query of the transaction is the snapshot, so the server
+   *    rejects `SET TRANSACTION ISOLATION LEVEL`/`SNAPSHOT` in the work:
+   *    set the isolation level with the `isolationLevel` option.
+   * `assertPoolerCompatible` checks the pool settings at startup.
    */
   readonly transactionPooler?: boolean;
   /**
-   * Сверка состояния серверного соединения под `transactionPooler` (по умолчанию
-   * включена). `false` — остаётся только фильтр текста: сверка стоит около
-   * 0,5 мс работы сервера на каждый из двух снимков (замер в README), и для
-   * горячего пути это можно решить в её пользу. Без `transactionPooler` — отказ:
-   * сверять нечего.
+   * Server connection state check under `transactionPooler` (on by default).
+   * `false` leaves only the text filter: the check costs about
+   * 0.5 ms of server work for each of the two snapshots (measured in the README), and for
+   * a hot path that may be decided in its favour. Without `transactionPooler`: refused,
+   * there is nothing to check.
    */
   readonly sessionStateCheck?: boolean;
   /**
-   * Наблюдение за пулом и попытками — для метрик. Под точкой сохранения
-   * (`nested: savepoint`) не вызывается: своего соединения и попыток у неё нет,
-   * их видит наблюдатель внешней транзакции.
+   * Observing the pool and attempts, for metrics. Not called under a savepoint
+   * (`nested: savepoint`): it has no connection or attempts of its own;
+   * the observer of the outer transaction sees them.
    */
   readonly observer?: TransactionObserver;
 }

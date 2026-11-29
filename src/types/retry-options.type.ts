@@ -1,21 +1,21 @@
 import type { RetryReason } from './retry-reason.type';
 import type { TransactionStage } from './transaction-stage.type';
 
-/** Повтор ВСЕЙ транзакции (опция `retry`). */
+/** Retry of the WHOLE transaction (the `retry` option). */
 export interface RetryOptions {
-  /** Всего попыток, целое ≥ 1. */
+  /** Total attempts, integer ≥ 1. */
   readonly attempts: number;
-  /** База паузы `backoffMs × 2^(попытка−1)` с full jitter; по умолчанию 25 мс. */
+  /** Pause base `backoffMs × 2^(attempt−1)` with full jitter; default 25 ms. */
   readonly backoffMs?: number;
   /**
-   * Причины повтора; по умолчанию `[serialization, deadlock]`. Пустой список —
-   * отказ: повтор, включённый без единой причины, ничего бы не повторял молча.
+   * Retry reasons; default `[serialization, deadlock]`. An empty list is
+   * refused: a retry turned on without a single reason would silently retry nothing.
    */
   readonly on?: readonly RetryReason[];
   /**
-   * Своя классификация сверх `on`: `true` — повторить. Получает отказ (до
-   * `wrapFailure` — исходный) и стадию. Отказ после отмены (`signal`)
-   * не повторяется никогда, исход COMMIT неизвестен — тоже.
+   * Own classification on top of `on`: `true` means retry. Gets the failure (before
+   * `wrapFailure`, the original one) and the stage. A failure after cancellation (`signal`)
+   * is never retried, and neither is an unknown COMMIT outcome.
    */
   readonly when?: (error: unknown, stage: TransactionStage) => boolean;
 }

@@ -14,12 +14,12 @@ const adminUrl = process.env.PG_TEST_URL;
 const describeDb = adminUrl ? describe : describe.skip;
 
 /**
- * Вложенный вызов внутри работы: внешний держит соединение, внутренний ждал
- * бы второе. При пуле max=1 это зависание навсегда (`connectionTimeoutMillis`
- * по умолчанию 0) — поэтому каждый вызов под потолком: зависание = красный
- * с текстом, а не таймаут jest.
+ * A nested call inside the work: the outer one holds a connection, the inner one would wait
+ * for a second. With a pool of max=1 this hangs forever (`connectionTimeoutMillis`
+ * defaults to 0), so every call runs under a ceiling: a hang is a red test
+ * with a text, not a jest timeout.
  */
-describeDb('вложенный вызов transactionKeepingFailure [нужен PG_TEST_URL]', () => {
+describeDb('a nested transactionKeepingFailure call [requires PG_TEST_URL]', () => {
   let database: { url: string; drop(): Promise<void> };
   let pool: Pool;
 
@@ -37,7 +37,7 @@ describeDb('вложенный вызов transactionKeepingFailure [нужен 
       await pool.query<{ name: string }>('SELECT name FROM nt WHERE name LIKE $1 ORDER BY name', [like])
     ).rows.map((row) => row.name);
 
-  it('по умолчанию — отказ NestedTransactionError, а не взаимная блокировка пула; внешняя откатана', async () => {
+  it('by default: refused with NestedTransactionError, not a pool deadlock; the outer one is rolled back', async () => {
     const db = drizzle(pool);
     const outcome = transactionKeepingFailure(db, async (tx) => {
       await tx.execute(sql`INSERT INTO nt VALUES ('refuse.outer')`);
@@ -50,14 +50,14 @@ describeDb('вложенный вызов transactionKeepingFailure [нужен 
     expect(pool.totalCount - pool.idleCount).toBe(0);
   });
 
-  it('вложенный через другую базу drizzle над тем же пулом — тоже отказ', async () => {
+  it('nested through another drizzle database over the same pool: also refused', async () => {
     const outcome = transactionKeepingFailure(drizzle(pool), async () =>
-      transactionKeepingFailure(drizzle(pool), async () => 'внутри'),
+      transactionKeepingFailure(drizzle(pool), async () => 'inside'),
     );
     await expect(withinSeconds(5, outcome)).rejects.toBeInstanceOf(NestedTransactionError);
   });
 
-  it('savepoint: отказ вложенной откатывает только её, внешняя фиксируется', async () => {
+  it('savepoint: a failure of the nested one rolls back only it, the outer one commits', async () => {
     const db = drizzle(pool);
     await withinSeconds(
       5,
@@ -67,7 +67,7 @@ describeDb('вложенный вызов transactionKeepingFailure [нужен 
           db,
           async (inner) => {
             await inner.execute(sql`INSERT INTO nt VALUES ('sp.inner')`);
-            throw new Error('отказ вложенной');
+            throw new Error('nested failure');
           },
           { nested: NESTED_TRANSACTION.savepoint },
         ).catch(() => undefined);
@@ -75,7 +75,7 @@ describeDb('вложенный вызов transactionKeepingFailure [нужен 
           db,
           async (inner, client) => {
             await inner.execute(sql`INSERT INTO nt VALUES ('sp.kept')`);
-            // Соединение вложенной — то же, что у внешней: тот же backend.
+            // The connection of the nested one is the same as the outer one's: the same backend.
             const own = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
             const outer = await tx.execute<{ pid: number }>(sql`SELECT pg_backend_pid() AS pid`);
             expect(own.rows[0]?.pid).toBe(outer.rows[0]?.pid);
@@ -88,10 +88,10 @@ describeDb('вложенный вызов transactionKeepingFailure [нужен 
   });
 
   it.each([
-    ['сырой клиент', 'raw'],
-    ['inner.execute (сессия drizzle вложенной)', 'drizzle'],
+    ['the raw client', 'raw'],
+    ['inner.execute (the drizzle session of the nested one)', 'drizzle'],
   ])(
-    'savepoint: запрос откатившейся вложенной, переживший её (таймер), через %s — отказ, а не запись во внешнюю',
+    'savepoint: a query of a rolled-back nested transaction that outlived it (a timer), through %s: refused, not a write into the outer one',
     async (_name, path) => {
       const db = drizzle(pool);
       const tag = `spl.${path}`;
@@ -108,11 +108,11 @@ describeDb('вложенный вызов transactionKeepingFailure [нужен 
                   ? client.query('INSERT INTO nt VALUES ($1)', [`${tag}.late`])
                   : inner.execute(sql`INSERT INTO nt VALUES (${`${tag}.late`})`),
               );
-              throw new Error('отказ вложенной');
+              throw new Error('nested failure');
             },
             { nested: NESTED_TRANSACTION.savepoint },
           ).catch(() => undefined);
-          // Внешняя ещё идёт, когда срабатывает таймер вложенной.
+          // The outer one is still running when the timer of the nested one fires.
           await new Promise((resolve) => setTimeout(resolve, 300));
         }),
       );
@@ -123,7 +123,7 @@ describeDb('вложенный вызов transactionKeepingFailure [нужен 
     },
   );
 
-  it('savepoint: вложенная в вложенную — свои точки сохранения, откат внутренней не трогает среднюю', async () => {
+  it('savepoint: nested in nested: their own savepoints, a rollback of the inner one does not touch the middle one', async () => {
     const db = drizzle(pool);
     const nested = { nested: NESTED_TRANSACTION.savepoint } as const;
     await withinSeconds(
@@ -138,7 +138,7 @@ describeDb('вложенный вызов transactionKeepingFailure [нужен 
               db,
               async (inner) => {
                 await inner.execute(sql`INSERT INTO nt VALUES ('spd.inner')`);
-                throw new Error('отказ внутренней');
+                throw new Error('inner failure');
               },
               nested,
             ).catch(() => undefined);
@@ -153,7 +153,7 @@ describeDb('вложенный вызов transactionKeepingFailure [нужен 
     expect(await names('spd.%')).toEqual(['spd.middle', 'spd.native', 'spd.outer']);
   });
 
-  it('savepoint: отказ внешней после вложенной откатывает всё', async () => {
+  it('savepoint: a failure of the outer one after the nested one rolls back everything', async () => {
     const db = drizzle(pool);
     const outcome = transactionKeepingFailure(db, async () => {
       await transactionKeepingFailure(
@@ -163,16 +163,16 @@ describeDb('вложенный вызов transactionKeepingFailure [нужен 
         },
         { nested: NESTED_TRANSACTION.savepoint },
       );
-      throw new Error('отказ внешней');
+      throw new Error('outer failure');
     });
-    await expect(withinSeconds(5, outcome)).rejects.toThrow('отказ внешней');
+    await expect(withinSeconds(5, outcome)).rejects.toThrow('outer failure');
     expect(await names('spall.%')).toEqual([]);
   });
 
-  it('savepoint с опциями уровня транзакции — отказ: они принадлежат внешней', async () => {
+  it('savepoint with transaction-level options: refused, they belong to the outer one', async () => {
     const db = drizzle(pool);
     const outcome = transactionKeepingFailure(db, async () =>
-      transactionKeepingFailure(db, async () => 'внутри', {
+      transactionKeepingFailure(db, async () => 'inside', {
         nested: NESTED_TRANSACTION.savepoint,
         lockTimeoutMs: 100,
         retry: { attempts: 2 },
@@ -181,7 +181,7 @@ describeDb('вложенный вызов transactionKeepingFailure [нужен 
     await expect(withinSeconds(5, outcome)).rejects.toThrow('lockTimeoutMs, retry');
   });
 
-  it('вызов, переживший работу (таймер), — уже не вложенный: своя транзакция', async () => {
+  it('a call that outlived the work (a timer) is no longer nested: its own transaction', async () => {
     const db = drizzle(pool);
     let later: Promise<string> | undefined;
     await withinSeconds(
@@ -191,17 +191,17 @@ describeDb('вложенный вызов transactionKeepingFailure [нужен 
           setTimeout(() => {
             transactionKeepingFailure(db, async (tx) => {
               await tx.execute(sql`INSERT INTO nt VALUES ('late.own')`);
-              return 'своя';
+              return 'own';
             }).then(resolve, reject);
           }, 50);
         });
       }),
     );
-    await expect(withinSeconds(5, later as Promise<string>)).resolves.toBe('своя');
+    await expect(withinSeconds(5, later as Promise<string>)).resolves.toBe('own');
     expect(await names('late.%')).toEqual(['late.own']);
   });
 
-  it('другой пул внутри работы — не вложенный: независимая транзакция проходит', async () => {
+  it('another pool inside the work is not nested: an independent transaction goes through', async () => {
     const other = new Pool({ connectionString: database.url, max: 1 });
     try {
       await withinSeconds(
@@ -218,7 +218,7 @@ describeDb('вложенный вызов transactionKeepingFailure [нужен 
     }
   });
 
-  it('nested с неизвестным значением — отказ до соединения', async () => {
+  it('nested with an unknown value: refused before connecting', async () => {
     await expect(
       transactionKeepingFailure(drizzle(pool), async () => 'x', { nested: 'later' as never }),
     ).rejects.toThrow('nested — refuse | savepoint');

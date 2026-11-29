@@ -3,8 +3,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { TransactionFrame } from './types/transaction-frame.type';
 
 /**
- * Транзакции, внутри работы которых исполняется код. По ним вложенный вызов
- * узнаёт, что пул уже держит его соединение. Один экземпляр на копию пакета:
- * две копии пакета в монорепозитории друг друга не видят — это известный предел.
+ * Transactions inside whose work the code runs. Through them a nested call
+ * learns that the pool already holds its connection. One instance per package copy:
+ * two package copies in a monorepo do not see each other; this is a known limit.
  */
 export const TRANSACTION_CONTEXT = new AsyncLocalStorage<readonly TransactionFrame[]>();

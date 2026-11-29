@@ -2,7 +2,7 @@ import { SESSION_STATE_KIND } from './constants/session-state-kind.constant';
 import type { SessionState } from './types/session-state.type';
 import type { SessionStateChange } from './types/session-state-change.type';
 
-/** Что транзакция изменила в состоянии серверного соединения: разница двух снимков, по видам. */
+/** What the transaction changed in the server connection state: the difference of two snapshots, by kind. */
 export function sessionStateChanges(before: SessionState, after: SessionState): SessionStateChange[] {
   const changes: SessionStateChange[] = [];
   for (const kind of Object.values(SESSION_STATE_KIND)) {

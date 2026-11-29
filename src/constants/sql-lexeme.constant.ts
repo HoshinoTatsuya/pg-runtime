@@ -1,10 +1,10 @@
 /**
- * Лексемы SQL для `sqlCode`: символ идентификатора (буквы любого алфавита,
- * цифры, `_`, `$`), открывающая `$`-кавычка (`$$`, `$тег$`; тег не с цифры —
- * `$1` это параметр), простой идентификатор, который в кавычках значит то же,
- * что без них, место, где `$`-кавычка — исполняемый код, а не строка (после
- * `DO`, `DO LANGUAGE имя`, `AS` тела функции и `EXECUTE` PL/pgSQL), и ключевые
- * слова PL/pgSQL, после которых в теле начинается оператор (`BEGIN SET …`).
+ * SQL lexemes for `sqlCode`: an identifier character (letters of any alphabet,
+ * digits, `_`, `$`), an opening `$` quote (`$$`, `$tag$`; the tag does not start with a digit,
+ * `$1` is a parameter), a simple identifier that means the same quoted as
+ * unquoted, the place where a `$` quote is executable code rather than a string (after
+ * `DO`, `DO LANGUAGE name`, the `AS` of a function body and PL/pgSQL `EXECUTE`), and the PL/pgSQL
+ * keywords after which a statement starts in the body (`BEGIN SET …`).
  */
 export const SQL_LEXEME = Object.freeze({
   identifierChar: /[\p{L}\p{N}_$]/u,

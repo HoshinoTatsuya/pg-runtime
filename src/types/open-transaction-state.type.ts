@@ -1,8 +1,8 @@
 /**
- * Что оставила работа на соединении: транзакции нет, транзакция открыта
- * (в том числе прервана отказом — 25P02), соединение не ответило (обрыв или
- * потолок запроса: исход не узнать, соединение уничтожается) или сервер
- * отказал проверке иначе — «не смогли определить» считается отказом.
+ * What the work left on the connection: no transaction, an open transaction
+ * (including one aborted by a failure, 25P02), the connection did not answer (a break or
+ * the query ceiling: the outcome cannot be known, the connection is destroyed) or the server
+ * refused the check otherwise; "could not determine" counts as a refusal.
  */
 export type OpenTransactionState =
   | { readonly state: 'closed' }

@@ -1,7 +1,7 @@
 import type { RetryReason } from './retry-reason.type';
 import type { TransactionStage } from './transaction-stage.type';
 
-/** Проверенные настройки повтора. */
+/** Checked retry settings. */
 export interface ResolvedRetry {
   readonly attempts: number;
   readonly backoffMs: number | undefined;

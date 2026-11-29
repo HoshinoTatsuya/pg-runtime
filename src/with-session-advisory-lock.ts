@@ -22,34 +22,34 @@ import type { AdvisoryLockOptions } from './types/advisory-lock-options.type';
 import type { PoolDatabase } from './types/pool-database.type';
 
 /**
- * Работа под сессионным advisory-локом (`pg_advisory_lock`) на отдельном
- * соединении пула: работа идёт ВНЕ транзакции (долгий процесс со своими
- * транзакциями), лок держит это соединение. После работы — `pg_advisory_unlock`
- * с потолком `TRANSACTION_DEFAULTS.ROLLBACK_TIMEOUT_MS`; не прошёл, не ответил
- * или ответил «не держали» — соединение уничтожается, и лок снимает сервер
- * вместе с сессией: соединение с чужим локом в пул не возвращается.
+ * Work under a session advisory lock (`pg_advisory_lock`) on a separate
+ * pool connection: the work runs OUTSIDE a transaction (a long process with its own
+ * transactions), and this connection holds the lock. After the work, `pg_advisory_unlock`
+ * with the `TRANSACTION_DEFAULTS.ROLLBACK_TIMEOUT_MS` ceiling; if it fails, does not answer
+ * or answers "not held", the connection is destroyed, and the server releases the lock
+ * together with the session: a connection holding a foreign lock never returns to the pool.
  *
- * Работа идёт вне транзакции пакета, и свои транзакции обязана закрывать:
- * после работы отдельный запрос без параметров проверяет, не осталась ли
- * открытой транзакция (`BEGIN` без `COMMIT`/`ROLLBACK`, прерванная отказом) —
- * осталась: соединение уничтожается (сервер откатит её и снимет лок), наружу
- * `TransactionLeftOpenError`; иначе соединение ушло бы в пул «idle in
- * transaction», и следующий владелец писал бы в чужую транзакцию. Разрыв
- * сессии, пришедший до возврата работы, — `AdvisoryLockLostError`: сервер снял
- * лок посреди работы, и его могла взять другая сессия.
+ * The work runs outside a package transaction and must close its own transactions:
+ * after the work, a separate parameterless query checks whether a transaction was left
+ * open (`BEGIN` without `COMMIT`/`ROLLBACK`, aborted by a failure). If one was,
+ * the connection is destroyed (the server rolls it back and releases the lock), and
+ * `TransactionLeftOpenError` is thrown; otherwise the connection would go to the pool "idle in
+ * transaction", and the next owner would write into a foreign transaction. A session
+ * break that arrives before the work returns is `AdvisoryLockLostError`: the server released
+ * the lock in the middle of the work, and another session could have taken it.
  *
- * Работа получает соединение лока — для запросов в той же сессии; `release()`
- * и `end()` через него — `TransactionClientMisuseError` (соединение с локом ушло
- * бы в пул или закрылось мимо него), запрос после возврата работы — тоже.
- * База — drizzle над пулом или сам пул pg.
+ * The work gets the lock's connection, for queries in the same session; `release()`
+ * and `end()` through it are a `TransactionClientMisuseError` (the connection with the lock would go
+ * to the pool or be closed past it), and so is a query after the work returns.
+ * The database is drizzle over a pool or a pg pool itself.
  *
- * Внутри работы транзакции того же пула — `NestedTransactionError` до обращения
- * к пулу: вызов ждал бы второе соединение, пока транзакция держит первое (при
- * `max` таких вызовах пул встаёт навсегда). Лок на транзакцию — `withAdvisoryLock`.
+ * Inside the work of a transaction of the same pool: `NestedTransactionError` before touching
+ * the pool: the call would wait for a second connection while the transaction holds the first (with
+ * `max` such calls the pool stalls forever). A transaction-level lock is `withAdvisoryLock`.
  *
- * Под пулером в transaction mode сессионный лок не работает (остаётся на
- * серверном соединении, которое получит другой клиент) — там `withAdvisoryLock`;
- * `transactionPooler: true` — отказ до соединения.
+ * Behind a pooler in transaction mode, a session lock does not work (it stays on the
+ * server connection that another client will get); use `withAdvisoryLock` there;
+ * `transactionPooler: true` is refused before connecting.
  */
 export async function withSessionAdvisoryLock<T>(
   db: PoolDatabase | Pool,
@@ -60,30 +60,30 @@ export async function withSessionAdvisoryLock<T>(
   const pool = poolOf(db);
   if (!isPool(pool)) {
     throw new Error(
-      'withSessionAdvisoryLock: база обязана быть пулом pg или drizzle над ним (drizzle(pool))',
+      'withSessionAdvisoryLock: the database must be a pg pool or drizzle over one (drizzle(pool))',
     );
   }
   if (options.transactionPooler === true) {
     throw new PoolerIncompatibleError([
-      'сессионный advisory-лок под пулером в transaction mode остаётся на серверном соединении пулера ' +
-        '(снятие уходит другому серверному соединению) — нужен withAdvisoryLock',
+      'a session advisory lock behind a pooler in transaction mode stays on the pooler server connection ' +
+        '(the unlock goes to another server connection); use withAdvisoryLock',
     ]);
   }
   if (activeFrame(pool) !== undefined) {
     throw new NestedTransactionError(
-      'withSessionAdvisoryLock внутри работы транзакции того же пула: вызов ждал бы второе соединение, пока ' +
-        'транзакция держит первое, — взаимная блокировка пула. Лок на эту транзакцию — withAdvisoryLock ' +
-        '(pg_advisory_xact_lock); сессионный — вызов вне работы транзакции',
+      'withSessionAdvisoryLock inside the work of a transaction of the same pool: the call would wait for a second connection while ' +
+        'the transaction holds the first, a pool deadlock. A lock for this transaction is withAdvisoryLock ' +
+        '(pg_advisory_xact_lock); a session lock is a call outside the transaction work',
     );
   }
   const lockKey = advisoryLockKeySql(key);
   const wait = lockWaitSettings(options);
   const client = await connectAbortable(pool, options.signal);
   let broken: Error | undefined;
-  // Сокет закрыли мы (потолок запроса): последующее «Connection terminated» —
-  // наше же действие, причина уже записана.
+  // We closed the socket (query ceiling): the following "Connection terminated" is
+  // our own action, the cause is already recorded.
   let destroying = false;
-  // Разрыв сессии, пока соединение выдано: без слушателя — падение процесса.
+  // A session break while the connection is checked out: without a listener, a process crash.
   const onError = (error: Error): void => {
     if (!destroying) {
       broken ??= error;
@@ -118,8 +118,8 @@ export async function withSessionAdvisoryLock<T>(
     workReturned = true;
     const workError = 'error' in settled ? settled.error : undefined;
     if (broken !== undefined) {
-      // Разрыв пришёл ДО возврата работы: сервер снял лок посреди работы, и
-      // другая сессия могла взять его — взаимное исключение нарушено.
+      // The break arrived BEFORE the work returned: the server released the lock in the middle of the work, and
+      // another session could have taken it; mutual exclusion is violated.
       throw new AdvisoryLockLostError(lockKey.label, broken, workError);
     }
     const open = await openTransaction(client, markDestroying);
@@ -128,13 +128,13 @@ export async function withSessionAdvisoryLock<T>(
       throw broken;
     }
     if (open.state === 'failed') {
-      // Сервер ответил, но не на вопрос: «не смогли определить» — отказ.
+      // The server answered, but not the question: "could not determine" is a refusal.
       broken = open.error;
       throw open.error;
     }
     if (open.state === 'unreachable') {
-      // Соединение оборвалось после работы (или сеть замёрзла): лок снимет
-      // сервер вместе с сессией, исход работы — её собственный.
+      // The connection broke after the work (or the network froze): the server releases the lock
+      // together with the session; the outcome of the work is its own.
       broken = open.error;
     } else {
       const unlock = await queryWithCeiling(
@@ -148,7 +148,9 @@ export async function withSessionAdvisoryLock<T>(
       if (!unlock.ok) {
         broken = unlock.error;
       } else if ((unlock.result as { rows?: Array<{ released?: unknown }> }).rows?.[0]?.released !== true) {
-        broken = new Error(`advisory-лок ${lockKey.label} не держался этой сессией к концу работы`);
+        broken = new Error(
+          `advisory lock ${lockKey.label} was not held by this session at the end of the work`,
+        );
       }
     }
     if ('error' in settled) {

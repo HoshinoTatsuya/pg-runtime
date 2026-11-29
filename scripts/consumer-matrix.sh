@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Матрица потребителей: собранный пакет (npm pack) ставится в одноразовые
-# проекты с разными настройками модулей, и в каждом работа БЕЗ аннотации
-# транзакции пишет в таблицу потребителя (`tx.insert(своя таблица)`): тип
-# транзакции обязан быть drizzle потребителя, а не копией из деклараций пакета. Проверяются tsc и ts-jest: в реальной эксплуатации проект на
-# `module: commonjs` + TypeScript 6 + ts-jest 29 падал под ts-jest TS2345
-# («Property 'config' is protected…»: типы drizzle из .d.ts и .d.cts одной
-# установки), а tsc на том же дереве был зелёным.
+# Consumer matrix: the built package (npm pack) is installed into throwaway
+# projects with different module settings, and in each one work WITHOUT a transaction
+# annotation writes into a consumer table (`tx.insert(own table)`): the transaction
+# type must be the consumer's drizzle, not a copy from the package declarations. Both tsc and ts-jest are checked: in real use a project on
+# `module: commonjs` + TypeScript 6 + ts-jest 29 failed under ts-jest with TS2345
+# ("Property 'config' is protected…": drizzle types from .d.ts and .d.cts of one
+# installation), while tsc on the same tree was green.
 #
-# ESM-потребитель (`"type": "module"`, nodenext/bundler) берёт декларации пакета
-# по условию `import`: без `.d.mts` он читал `.d.ts` CJS-пакета, drizzle из них
-# резолвился в `.d.cts`, а у потребителя — в `.d.ts`, и `withTenant(tx)` давал
-# TS2345 (два разных объявления `SQL` одной установки).
+# An ESM consumer (`"type": "module"`, nodenext/bundler) takes the package declarations
+# by the `import` condition: without `.d.mts` it read the CJS package's `.d.ts`, drizzle from them
+# resolved to `.d.cts`, while in the consumer it resolved to `.d.ts`, and `withTenant(tx)` gave
+# TS2345 (two different `SQL` declarations of one installation).
 #
-# Запуск: scripts/consumer-matrix.sh. Каталоги — из mkdtemp, удаляются в конце.
-# Версии инструментов — как у потребителя, на котором дефект проявился, плюс
-# случаи на последних drizzle-orm/pg/TypeScript (`*-latest`).
+# Run: scripts/consumer-matrix.sh. Directories come from mkdtemp and are removed at the end.
+# Tool versions are those of the consumer on which the defect showed up, plus
+# cases on the latest drizzle-orm/pg/TypeScript (`*-latest`).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/pg-runtime-consumers-XXXXXX")"
@@ -33,9 +33,9 @@ import { integer, pgTable } from 'drizzle-orm/pg-core';
 import { Pool } from 'pg';
 import { transactionKeepingFailure, withTenant, withAdvisoryLock, poolStats } from '@hoshinotatsuya/pg-runtime';
 
-// skipLibCheck прячет ошибки в декларациях пакета, а нерезолвящийся импорт в них
-// молча становится any: тогда транзакция «принимается» чем угодно. Утверждение
-// ниже не компилируется, если хоть один экспорт стал any.
+// skipLibCheck hides errors in the package declarations, and an unresolvable import in them
+// silently becomes any: then the transaction is "accepted" by anything. The assertion
+// below does not compile if even one export became any.
 type IsAny<T> = 0 extends 1 & T ? true : false;
 type NotAny<T> = IsAny<T> extends true ? never : true;
 export const typed: [
@@ -49,7 +49,7 @@ export const bump = (pool: Pool) =>
   transactionKeepingFailure(drizzle(pool), async (tx) => {
     await tx.insert(counters).values({ value: 1 });
   });
-// Транзакция СОБСТВЕННОГО drizzle потребителя передаётся функции пакета.
+// The consumer's OWN drizzle transaction is passed to a package function.
 export const tenantScoped = (pool: Pool) =>
   drizzle(pool).transaction(async (tx) => {
     await withTenant(tx, 'tenant-a');
@@ -58,7 +58,7 @@ export const tenantScoped = (pool: Pool) =>
 
 SPEC_TS="import { tableName } from './consumer';
 
-it('работа без аннотации получает транзакцию drizzle потребителя', () => {
+it('work without an annotation gets the consumer drizzle transaction', () => {
   expect(tableName).toBe('counters');
 });
 "
@@ -109,7 +109,7 @@ JSON
 }
 JSON
   printf '%s' "${CONSUMER_TS}" >"${dir}/src/consumer.ts"
-  # ESM с nodenext требует расширение в относительном импорте; CJS-раннер jest — без него.
+  # ESM with nodenext requires an extension in a relative import; the CJS jest runner does not.
   if [[ "${type}" == "module" && "${resolution}" == "nodenext" ]]; then
     printf '%s' "${SPEC_TS}" | sed "s#'./consumer'#'./consumer.js'#" >"${dir}/src/consumer.spec.ts"
   else
@@ -124,16 +124,16 @@ module.exports = {
 };
 JS
   (cd "${dir}" && pnpm install --prefer-offline --silent >"${dir}/install.log" 2>&1) || {
-    echo "${label}: установка не прошла"; tail -5 "${dir}/install.log"; failures=$((failures + 1)); return
+    echo "${label}: install failed"; tail -5 "${dir}/install.log"; failures=$((failures + 1)); return
   }
   if (cd "${dir}" && node_modules/.bin/tsc -p tsconfig.json >"${dir}/tsc.log" 2>&1); then
-    echo "${label}: tsc — зелёный"
+    echo "${label}: tsc green"
   else
-    echo "${label}: tsc — КРАСНЫЙ"; head -5 "${dir}/tsc.log"; failures=$((failures + 1))
+    echo "${label}: tsc RED"; head -5 "${dir}/tsc.log"; failures=$((failures + 1))
   fi
-  # Рантайм того же условия, которое выбирают декларации: import для ESM-проекта, require — для CJS.
-  # Проверка пула читает параметры старта кодом pg ПОТРЕБИТЕЛЯ (pg/lib/connection-parameters):
-  # строка без хоста с options — отказ, чистая — проходит.
+  # Runtime of the same condition the declarations choose: import for an ESM project, require for CJS.
+  # The pool check reads startup parameters with the CONSUMER's pg code (pg/lib/connection-parameters):
+  # a string without a host with options is refused, a clean one passes.
   local runtime='const p = require("@hoshinotatsuya/pg-runtime"); const PG = require("pg"); if (typeof p.withTenant !== "function") process.exit(1); const { Pool } = PG; const bad = new Pool({ connectionString: "postgres://u@/db?host=/tmp&options=-c%20x%3D1" }); let refused = false; try { p.assertPoolerCompatible(bad); } catch (e) { refused = e.name === "PoolerIncompatibleError"; } p.assertPoolerCompatible(new Pool({ connectionString: "postgres://u@h/db" })); if (!refused) process.exit(2);'
   local input_type=commonjs
   if [[ "${type}" == "module" ]]; then
@@ -141,15 +141,15 @@ JS
     input_type=module
   fi
   if (cd "${dir}" && node --input-type="${input_type}" -e "${runtime}" >"${dir}/runtime.log" 2>&1); then
-    echo "${label}: рантайм входа — зелёный"
+    echo "${label}: entry runtime green"
   else
-    echo "${label}: рантайм входа — КРАСНЫЙ"; head -5 "${dir}/runtime.log"; failures=$((failures + 1))
+    echo "${label}: entry runtime RED"; head -5 "${dir}/runtime.log"; failures=$((failures + 1))
   fi
   if [[ "${jest}" == "jest" ]]; then
     if (cd "${dir}" && node_modules/.bin/jest --maxWorkers=2 >"${dir}/jest.log" 2>&1); then
-      echo "${label}: ts-jest — зелёный ($(grep -E '^Tests:' "${dir}/jest.log"))"
+      echo "${label}: ts-jest green ($(grep -E '^Tests:' "${dir}/jest.log"))"
     else
-      echo "${label}: ts-jest — КРАСНЫЙ"; grep -E 'TS[0-9]+|Tests:' "${dir}/jest.log" | head -5; failures=$((failures + 1))
+      echo "${label}: ts-jest RED"; grep -E 'TS[0-9]+|Tests:' "${dir}/jest.log" | head -5; failures=$((failures + 1))
     fi
   fi
 }
@@ -159,14 +159,14 @@ run_case node16 node16 node16 commonjs jest
 run_case nodenext nodenext nodenext commonjs jest
 run_case bundler-esm esnext bundler module tsc-only
 run_case nodenext-esm nodenext nodenext module tsc-only
-# Последние версии зависимостей. ts-jest 29 не поддерживает TypeScript 7 — под ним только tsc.
+# Latest dependency versions. ts-jest 29 does not support TypeScript 7, so only tsc runs under it.
 run_case commonjs-latest commonjs "" commonjs jest 0.45.4 8.23.1
 run_case nodenext-esm-latest nodenext nodenext module tsc-only 0.45.4 8.23.1
 run_case nodenext-esm-ts7 nodenext nodenext module tsc-only 0.45.4 8.23.1 7.0.2
 run_case commonjs-ts7 commonjs "" commonjs tsc-only 0.45.4 8.23.1 7.0.2
 
 if [[ "${failures}" -gt 0 ]]; then
-  echo "матрица потребителей: красных ${failures}"
+  echo "consumer matrix: ${failures} red"
   exit 1
 fi
-echo "матрица потребителей: все зелёные"
+echo "consumer matrix: all green"

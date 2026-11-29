@@ -5,6 +5,19 @@ All notable changes to `@hoshinotatsuya/pg-runtime` are documented here. The for
 [Semantic Versioning](https://semver.org/) with the pre-1.0 convention: a **minor** bump may break the API,
 a **patch** bump never does. Every breaking release has a "Migration" subsection.
 
+## [0.10.0] - 2026-11-29
+
+### Changed
+
+- **(breaking)** All error messages, log lines, warnings, code comments and test names are now in English
+  (they used to be in Russian). Anyone who matched message text must update the match, or better, match on the
+  error class, `code` and fields, as the README recommends. Behaviour and the API are unchanged.
+
+### Migration
+
+- Replace matches on Russian message fragments with the English text, or switch them to `instanceof` checks and
+  error fields.
+
 ## [0.9.1] - 2026-11-21
 
 ### Changed

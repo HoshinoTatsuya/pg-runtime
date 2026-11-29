@@ -1,16 +1,16 @@
 /**
- * Чем строка испортилась бы по дороге на сервер: NUL Postgres в тексте не
- * хранит (отказ 22021 посреди транзакции вызывающего), а непарный суррогат
- * драйвер молча кодирует в U+FFFD — две разные строки становятся одной
- * (ключ лока, арендатор). `undefined` — строка доедет как есть.
+ * How the string would get corrupted on the way to the server: Postgres does not store NUL in
+ * text (refusal 22021 in the middle of the caller's transaction), and the driver silently encodes a lone
+ * surrogate as U+FFFD, so two different strings become one
+ * (a lock key, a tenant). `undefined` means the string arrives as is.
  */
 export function textDefect(value: string): string | undefined {
   if (value.includes('\u0000')) {
-    return 'содержит NUL (U+0000), который Postgres в тексте не хранит';
+    return 'contains NUL (U+0000), which Postgres does not store in text';
   }
-  // `isWellFormed` есть в Node 20+ (ES2024); lib пакета — ES2023.
+  // `isWellFormed` exists in Node 20+ (ES2024); the package lib is ES2023.
   if (!(value as string & { isWellFormed(): boolean }).isWellFormed()) {
-    return 'содержит непарный суррогат UTF-16: драйвер заменил бы его на U+FFFD, и разные строки совпали бы';
+    return 'contains a lone UTF-16 surrogate: the driver would replace it with U+FFFD, and different strings would match';
   }
   return undefined;
 }

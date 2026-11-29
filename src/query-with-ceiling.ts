@@ -6,13 +6,13 @@ import { trackedQuery } from './tracked-query';
 import type { CeilingOutcome } from './types/ceiling-outcome.type';
 
 /**
- * Служебный запрос с потолком: не ответил за `ceilingMs` — сокет закрывается
- * (`onDestroy` зовётся ДО закрытия: разрыв, который мы устроили сами, —
- * не разрыв сервером), и исход — отказ. Коды предупреждений (`notice`),
- * пришедших за время запроса, — в исходе: ROLLBACK вне транзакции отвечает 25P01.
- * С `completed` — запрос из нескольких операторов с записью тегов завершённых
- * (`trackedQuery`); ответ сервера — в `result` исхода. С `values` — запрос
- * одного оператора с параметрами `$n`.
+ * A service query with a ceiling: if it does not answer within `ceilingMs`, the socket is closed
+ * (`onDestroy` is called BEFORE closing: a break we caused ourselves is
+ * not a break by the server), and the outcome is a failure. The codes of warnings (`notice`)
+ * that arrived during the query are in the outcome: ROLLBACK outside a transaction answers 25P01.
+ * With `completed`: a multi-statement query that records the tags of completed statements
+ * (`trackedQuery`); the server's answer is in the outcome's `result`. With `values`: a
+ * single-statement query with `$n` parameters.
  */
 export async function queryWithCeiling(
   client: PoolClient,
@@ -42,14 +42,14 @@ export async function queryWithCeiling(
     });
     const answered = await Promise.race([pending.then((result) => ({ result })), silent]);
     if (answered === 'silent') {
-      // Отказ запроса после закрытия сокета — ожидаемый, его никто не ждёт.
+      // A query failure after the socket is closed is expected; nobody waits for it.
       pending.catch(() => undefined);
       onDestroy();
       destroyConnection(client);
       return {
         ok: false,
         error: new Error(
-          `${completed === undefined ? text : text.split(';')[0]}: нет ответа за ${ceilingMs} мс — соединение уничтожено`,
+          `${completed === undefined ? text : text.split(';')[0]}: no answer within ${ceilingMs} ms; the connection is destroyed`,
         ),
       };
     }

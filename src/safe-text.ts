@@ -1,9 +1,9 @@
 /**
- * Текст значения для сообщения об отказе, который сам не бросает: `message`
- * (у Error и у объекта той же формы), иначе `String(value)`, а если и тот
- * бросает (объект без прототипа, `Symbol.toPrimitive` с отказом, Proxy) —
- * `Object.prototype.toString`. Отказ, брошенный при сборке сообщения, заменил
- * бы исходный и сорвал бы уборку соединения, которая шла следом.
+ * The text of a value for a failure message that does not throw itself: `message`
+ * (of an Error and of an object of the same shape), otherwise `String(value)`, and if that
+ * throws too (an object without a prototype, a throwing `Symbol.toPrimitive`, a Proxy),
+ * `Object.prototype.toString`. A failure thrown while building the message would replace
+ * the original one and break the connection cleanup that followed.
  */
 export function safeText(value: unknown): string {
   try {
@@ -12,16 +12,16 @@ export function safeText(value: unknown): string {
       return message;
     }
   } catch {
-    // Геттер `message` бросил — текст берётся иначе.
+    // The `message` getter threw; the text is taken differently.
   }
   try {
     return String(value);
   } catch {
-    // Значение не приводится к строке — ниже тег объекта.
+    // The value does not convert to a string; the object tag below.
   }
   try {
     return Object.prototype.toString.call(value);
   } catch {
-    return '[значение без текста]';
+    return '[value without text]';
   }
 }

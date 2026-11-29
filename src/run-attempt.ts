@@ -34,22 +34,22 @@ import type { TransactionHandle } from './types/transaction-handle.type';
 import type { TransactionStage } from './types/transaction-stage.type';
 
 /**
- * Одна попытка транзакции на своём соединении пула.
+ * One transaction attempt on its own pool connection.
  *
- * Обработчик `'error'` ставится сразу после выдачи: pg-pool снимает свой, и
- * разрыв сессии сервером без активного запроса (idle_in_transaction timeout,
- * pg_terminate_backend, рестарт, failover, RST) был бы `emit('error')` без
- * слушателя — падением процесса. Разрыв запоминается: соединение уничтожается,
- * наружу — `TransactionConnectionLostError` с причиной сервера, а не «not
- * queryable» следующего запроса работы. Снимается обработчик прямо перед
- * `release`, и пул в тот же момент ставит свой.
+ * The `'error'` handler is attached right after checkout: pg-pool removes its own, and a
+ * server-side session break without an active query (idle_in_transaction timeout,
+ * pg_terminate_backend, restart, failover, RST) would be `emit('error')` without a
+ * listener, i.e. a process crash. The break is remembered: the connection is destroyed,
+ * and `TransactionConnectionLostError` with the server's cause is thrown, not the "not
+ * queryable" of the work's next query. The handler is removed right before
+ * `release`, and the pool attaches its own at the same moment.
  *
- * Под пулером в transaction mode (`transactionPooler`) состояние серверного
- * соединения сверяется: снимок тем же сообщением, что BEGIN, и тем же, что
- * COMMIT/ROLLBACK (пулер держит серверное соединение до готовности после всего
- * сообщения). Разница — `SessionStateLeakError`. Не сверяется, когда
- * транзакции к концу уже не было (работа сама завершила её, COMMIT отказал):
- * пулер мог отдать запрос другому серверному соединению.
+ * Behind a pooler in transaction mode (`transactionPooler`), the server connection
+ * state is checked: a snapshot in the same message as BEGIN and in the same message as
+ * COMMIT/ROLLBACK (the pooler holds the server connection until ready after the whole
+ * message). A difference is a `SessionStateLeakError`. Not checked when the
+ * transaction was already gone at the end (the work ended it itself, COMMIT failed):
+ * the pooler could have sent the query to another server connection.
  */
 export async function runAttempt<T, Tx extends TransactionHandle>(input: AttemptInput<T, Tx>): Promise<T> {
   const { pool, source, begin, settings, appSettings, work, options, rollbackTimeoutMs, failure } = input;
@@ -66,8 +66,8 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
   notifyObserver(options.observer?.connectionAcquired, { waitMs: performance.now() - waitStarted });
   let broken: Error | undefined;
   let lost: { readonly stage: TransactionStage; readonly error: Error } | undefined;
-  // Сокет закрыли мы (потолок ROLLBACK): последующее «Connection terminated» —
-  // наше же действие, а не разрыв сервером.
+  // We closed the socket (ROLLBACK ceiling): the following "Connection terminated" is
+  // our own action, not a break by the server.
   let destroying = false;
   const onError = (error: Error): void => {
     if (destroying) {
@@ -80,18 +80,18 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
   const markDestroying = (): void => {
     destroying = true;
   };
-  // Транзакция уже закончилась (COMMIT ответил, в том числе ROLLBACK; работа
-  // сама завершила её): ROLLBACK вслед дал бы только предупреждение 25P01.
+  // The transaction has already ended (COMMIT answered, including with ROLLBACK; the work
+  // ended it itself): a ROLLBACK after it would only give the 25P01 warning.
   let ended = false;
-  // Работа вернулась (успехом или отказом): дальше её запросы — чужие. Запрос
-  // после этого ушёл бы в очередь соединения ПОСЛЕ нашего COMMIT, то есть мимо
-  // транзакции, а после release — в транзакцию следующего владельца соединения.
+  // The work has returned (with success or failure): its queries from now on are foreign. Such a query
+  // would go into the connection's queue AFTER our COMMIT, i.e. outside the
+  // transaction, and after release into the transaction of the connection's next owner.
   let workReturned = false;
   const guarded = guardedClient(client, () => workReturned, options.transactionPooler === true);
-  // Состояние серверного соединения в начале транзакции (только под пулером).
+  // Server connection state at the start of the transaction (only behind a pooler).
   let before: SessionState | undefined;
-  // Запрос уборки сессии (`resetSession`): к значениям по умолчанию — общий,
-  // к состоянию после connect — свой у соединения, из снимка его первой транзакции.
+  // Session cleanup query (`resetSession`): to the defaults, a shared one;
+  // to the state after connect, the connection's own, from the snapshot of its first transaction.
   let reset: string | undefined;
   if (options.resetSession === true) {
     reset =
@@ -100,9 +100,9 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
 
   try {
     const checking = options.transactionPooler === true && options.sessionStateCheck !== false;
-    // Первая транзакция соединения с уборкой к состоянию после connect: снимок
-    // тем же сообщением, что BEGIN, — до работы, и тем же запросом, что сверка
-    // под пулером (один источник «что считается состоянием сессии»).
+    // The connection's first transaction with cleanup to the state after connect: the snapshot
+    // goes in the same message as BEGIN, before the work, and uses the same query as the check
+    // behind a pooler (one source of "what counts as session state").
     const baseline = !checking && options.resetSession === true && reset === undefined;
     let snapshot: unknown;
     if (checking || baseline) {
@@ -113,10 +113,10 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
     } else {
       await client.query(begin);
     }
-    // BEGIN прошёл — транзакция идёт: отказ дальше (разбор снимка, базовая линия,
-    // которую уборка не вернёт, параметры) откатывается ROLLBACK на исправном
-    // соединении, а не считается отказом BEGIN — тот уничтожал бы соединение и
-    // повторялся бы как обрыв (`connection-before-work`).
+    // BEGIN succeeded, the transaction is running: a later failure (parsing the snapshot, a baseline
+    // the cleanup cannot restore, settings) is rolled back with ROLLBACK on a healthy
+    // connection and is not counted as a BEGIN failure, which would destroy the connection and
+    // be retried as a connection break (`connection-before-work`).
     failure.stage = TRANSACTION_STAGE.work;
     if (checking) {
       before = sessionStateOf(snapshot);
@@ -125,18 +125,18 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
       SESSION_RESETS.set(client, reset);
     }
     if (settings.length > 0) {
-      // Все настройки — ОДНИМ запросом: по запросу на настройку три таймаута
-      // стоили трёх обращений к базе и вдвое снижали пропускную способность
-      // (замер в README, «Предел»).
+      // All settings in ONE query: one query per setting made three timeouts
+      // cost three round trips to the database and halved throughput
+      // (measured in the README, "Limits").
       await client.query(
         `SELECT ${settings.map((_, i) => `set_config($${2 * i + 1}, $${2 * i + 2}, true)`).join(', ')}`,
         settings.flat(),
       );
     }
-    // Как `db.transaction` drizzle: сессия над соединением с диалектом, схемой
-    // и опциями базы, транзакция — с той же схемой (её наследует вложенная).
-    // Сессия строится на ЗАЩИЩЁННОМ соединении: `tx.*` — основной путь запросов
-    // работы, и защита только сырого клиента его не покрывала.
+    // Like drizzle's `db.transaction`: a session over the connection with the database's dialect, schema
+    // and options, and a transaction with the same schema (a nested one inherits it).
+    // The session is built on the GUARDED connection: `tx.*` is the main path of the work's
+    // queries, and guarding only the raw client did not cover it.
     const session = {
       dialect: source?.dialect ?? new PgDialect(),
       schema: source?.schema,
@@ -166,19 +166,19 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
       frame.ended = true;
     }
     if (lost !== undefined) {
-      // Работа вернула успех, не заметив разрыва: COMMIT слать не во что.
+      // The work returned success without noticing the break: there is nothing to send COMMIT to.
       throw new TransactionConnectionLostError(lost.stage, lost.error);
     }
     if (appSettings.length > 0) {
-      // Сброс своих параметров (`resetAppSettings`) — запрос самого пакета на
-      // соединении, а не на защищённом: фильтр пулера отверг бы `set_config(…, false)`.
-      // До COMMIT и в той же транзакции: под пулером это то же серверное соединение.
+      // Resetting own settings (`resetAppSettings`) is the package's own query on the
+      // connection, not on the guarded one: the pooler filter would reject `set_config(…, false)`.
+      // Before COMMIT and in the same transaction: behind a pooler this is the same server connection.
       try {
         await client.query(APP_SETTINGS_RESET_SQL, [appSettings]);
       } catch (error) {
-        // Работа поймала отказ запроса и вернула успех: транзакция прервана, COMMIT
-        // ответит ROLLBACK (`CommitRolledBackError`), а ROLLBACK снимет сессионные
-        // значения работы сам.
+        // The work caught a query failure and returned success: the transaction is aborted, COMMIT
+        // will answer ROLLBACK (`CommitRolledBackError`), and ROLLBACK removes the work's session
+        // values itself.
         if ((error as { code?: unknown }).code !== IN_FAILED_TRANSACTION) {
           throw error;
         }
@@ -193,7 +193,7 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
     };
     client.on('notice', onNotice);
     let committed: { command: string };
-    // Ответ сверки после COMMIT (под пулером): строка или отказ сверки.
+    // Response of the check after COMMIT (behind a pooler): a row or a check failure.
     let probe: { readonly result: unknown } | { readonly error: Error } | undefined;
     try {
       if (before === undefined) {
@@ -209,7 +209,7 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
           committed = (answer as ReadonlyArray<{ command: string }>)[0] as { command: string };
           probe = { result: answer };
         } catch (error) {
-          // Тега COMMIT нет — отказал сам COMMIT; есть — отказала сверка после него.
+          // No COMMIT tag: COMMIT itself failed; with the tag, the check after it failed.
           if (completed.length === 0) {
             throw error;
           }
@@ -240,14 +240,14 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
   } catch (error) {
     let thrown: unknown = error;
     if (failure.stage === TRANSACTION_STAGE.begin) {
-      // Транзакция не началась — ROLLBACK слать не во что. BEGIN почти не
-      // падает по вине запроса: обрыв, таймаут, рестарт сервера (класс 08/57),
-      // — поэтому соединение уничтожается всегда, а не отдаётся следующему.
+      // The transaction did not start: there is nothing to send ROLLBACK to. BEGIN almost never
+      // fails because of the query: a break, a timeout, a server restart (class 08/57),
+      // so the connection is always destroyed rather than handed to the next owner.
       broken ??= toError(error);
     } else if (!ended) {
-      // Сверка после ROLLBACK — когда отказала работа: транзакция ещё открыта, и
-      // пулер держит серверное соединение. После отказа COMMIT транзакции уже
-      // нет — ROLLBACK мог уйти другому серверному соединению.
+      // The check after ROLLBACK, when the work failed: the transaction is still open, and the
+      // pooler holds the server connection. After a COMMIT failure the transaction is already
+      // gone: ROLLBACK could have gone to another server connection.
       const probing = before !== undefined && failure.stage === TRANSACTION_STAGE.work;
       const completed: string[] = [];
       const rollback = await queryWithCeiling(
@@ -257,7 +257,7 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
         markDestroying,
         probing ? completed : undefined,
       );
-      // ROLLBACK прошёл, отказала сверка после него — соединение исправно.
+      // ROLLBACK succeeded, the check after it failed: the connection is healthy.
       const probeFailed = !rollback.ok && probing && completed.length > 0;
       if (!rollback.ok && !probeFailed) {
         broken ??= rollback.error;
@@ -271,13 +271,13 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
         rollback.notices.includes(NO_ACTIVE_TRANSACTION) &&
         !(error instanceof ManualTransactionControlError)
       ) {
-        // Работа сама завершила транзакцию (COMMIT/ROLLBACK) и потом отказала:
-        // часть до её COMMIT могла зафиксироваться отдельно. Наружу — не её
-        // отказ (его повтор задвоил бы зафиксированное), а ручное управление.
+        // The work ended the transaction itself (COMMIT/ROLLBACK) and then failed:
+        // the part before its COMMIT could have been committed separately. What is thrown is not its
+        // failure (retrying it would duplicate what was committed) but manual control.
         thrown = new ManualTransactionControlError(error);
       }
-      // Работа сама завершила транзакцию (ROLLBACK ответил 25P01) — сверять не с чем:
-      // запрос мог уйти другому серверному соединению.
+      // The work ended the transaction itself (ROLLBACK answered 25P01): there is nothing to compare with,
+      // the query could have gone to another server connection.
       if (
         before !== undefined &&
         probing &&
@@ -302,7 +302,7 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
     throw wrapped;
   } finally {
     workReturned = true;
-    // Снимок не взят (отказ BEGIN или отказ на снимке) — соединение уже уничтожается.
+    // No snapshot taken (BEGIN failure or failure on the snapshot): the connection is already being destroyed.
     if (broken === undefined && reset !== undefined) {
       const outcome = await queryWithCeiling(client, reset, rollbackTimeoutMs, markDestroying);
       if (!outcome.ok) {
@@ -311,7 +311,7 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
     }
     removeWorkListeners(guarded);
     client.off('error', onError);
-    // С ошибкой — пул уничтожает соединение, а не отдаёт следующему.
+    // With an error, the pool destroys the connection instead of handing it to the next owner.
     client.release(broken);
     if (broken !== undefined) {
       notifyObserver(options.observer?.connectionDestroyed, { stage: failure.stage, error: broken });

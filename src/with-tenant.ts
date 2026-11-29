@@ -8,21 +8,21 @@ import type { SqlExecutor } from './types/sql-executor.type';
 import type { TransactionHandle } from './types/transaction-handle.type';
 
 /**
- * Контекст арендатора для политик RLS — на ТЕКУЩУЮ транзакцию:
- * `set_config(setting, tenantId, true)`. Обычный `SET` остался бы на
- * соединении пула и уехал бы следующему владельцу (под пулером в transaction
- * mode — соседнему клиенту): запрос без контекста видел бы чужие строки.
- * Пустой идентификатор — отказ: политика `tenant_id = current_setting(…)` на
- * пустой строке ничего не ограничивает так, как ожидает вызывающий.
+ * Tenant context for RLS policies, for the CURRENT transaction:
+ * `set_config(setting, tenantId, true)`. A plain `SET` would stay on the
+ * pool connection and go to the next owner (behind a pooler in transaction
+ * mode, to a neighbouring client): a query without context would see foreign rows.
+ * An empty identifier is refused: a `tenant_id = current_setting(…)` policy on
+ * an empty string restricts nothing the way the caller expects.
  *
- * Нужна транзакция (`rollback` — то, что отличает её от корневого клиента):
- * на корневом клиенте `set_config(…, true)` кончился бы вместе со своим
- * оператором, и запросы следом шли бы без контекста. Идентификатор с NUL или
- * непарным суррогатом — `RangeError` до запроса: первый сервер отверг бы
- * посреди транзакции вызывающего, второй драйвер молча заменил бы на U+FFFD —
- * и два разных арендатора совпали бы.
+ * A transaction is required (`rollback` is what distinguishes it from the root client):
+ * on the root client `set_config(…, true)` would end together with its own
+ * statement, and the queries after it would run without context. An identifier with NUL or
+ * a lone surrogate is a `RangeError` before the query: the server would reject the first
+ * in the middle of the caller's transaction, the driver would silently replace the second with U+FFFD,
+ * and two different tenants would match.
  *
- * Тот же контекст без лишнего запроса — опция `localSettings` транзакции.
+ * The same context without an extra query: the transaction's `localSettings` option.
  */
 export async function withTenant(
   tx: SqlExecutor & TransactionHandle,
@@ -31,20 +31,22 @@ export async function withTenant(
 ): Promise<void> {
   if (typeof (tx as { rollback?: unknown } | null | undefined)?.rollback !== 'function') {
     throw new Error(
-      'withTenant: нужна транзакция (tx работы transactionKeepingFailure), а не корневой клиент — ' +
-        'контекст на транзакцию корневому клиенту не задать',
+      'withTenant: a transaction is required (the tx of transactionKeepingFailure work), not the root client: ' +
+        'a transaction-level context cannot be set on the root client',
     );
   }
   if (typeof tenantId !== 'string' || tenantId.trim() === '') {
-    throw new Error('withTenant: идентификатор арендатора пуст — контекст RLS не задаётся пустым');
+    throw new Error(
+      'withTenant: the tenant identifier is empty; the RLS context is not set to an empty value',
+    );
   }
   const defect = textDefect(tenantId);
   if (defect !== undefined) {
-    throw new RangeError(`withTenant: идентификатор арендатора ${defect}`);
+    throw new RangeError(`withTenant: the tenant identifier ${defect}`);
   }
   if (typeof setting !== 'string' || !SETTING_NAME_PATTERN.test(setting) || !setting.includes('.')) {
     throw new Error(
-      `withTenant: параметр «${safeText(setting)}» — вида префикс.имя или префикс.часть.имя (свой параметр Postgres)`,
+      `withTenant: setting "${safeText(setting)}" must look like prefix.name or prefix.part.name (an own Postgres setting)`,
     );
   }
   await tx.execute(sql`SELECT set_config(${setting}, ${tenantId}, true)`);

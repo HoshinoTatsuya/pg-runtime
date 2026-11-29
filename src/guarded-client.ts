@@ -7,31 +7,31 @@ import { poolerViolations } from './pooler-violations';
 import { TransactionClientMisuseError } from './transaction-client-misuse.error';
 
 /**
- * Соединение для работы: `release()` бросает (соединение возвращает только
- * пакет — иначе пул отдал бы его следующему посреди нашей транзакции или с
- * нашим сессионным локом, а наш release в finally упал бы «already released»),
- * `end()` — тоже (соединение закрылось бы мимо пула посреди транзакции), запрос
- * после конца работы — тоже, и по ссылке на `query`, взятой заранее: конец
- * проверяется при вызове, а не только при чтении свойства. Под пулером в
- * transaction mode запрос с сессионным состоянием — `PoolerIncompatibleError`
- * до отправки.
+ * The connection for the work: `release()` throws (only the package returns the
+ * connection; otherwise the pool would hand it to the next owner in the middle of our transaction or with
+ * our session lock, and our release in finally would fail with "already released"),
+ * so does `end()` (the connection would be closed past the pool in the middle of a transaction), and so does a query
+ * after the work ends, including through a reference to `query` taken in advance: the end
+ * is checked at call time, not only when the property is read. Behind a pooler in
+ * transaction mode, a query with session state is a `PoolerIncompatibleError`
+ * before it is sent.
  *
- * Слушатели: работа снимает (`off`, `removeListener`, `removeAllListeners`)
- * только те, что поставила через это же соединение. Обработчик `'error'`
- * пакета (без него разрыв сессии — падение процесса) и его `'notice'` (по
- * нему узнаётся ручное завершение транзакции) снять из работы нельзя.
- * Поставленные работой и не снятые снимает `removeWorkListeners` с концом
- * работы — до возврата соединения в пул.
+ * Listeners: the work removes (`off`, `removeListener`, `removeAllListeners`)
+ * only the ones it attached through this same connection. The package's `'error'`
+ * handler (without it a session break is a process crash) and its `'notice'` handler (it
+ * detects manual transaction termination) cannot be removed from the work.
+ * Listeners the work attached and did not remove are removed by `removeWorkListeners` when the
+ * work ends, before the connection returns to the pool.
  *
- * Остальное — методы самого соединения, вызванные на нём же: состояние
- * драйвера не видит обёртки.
+ * Everything else is the connection's own methods, called on the connection itself: the driver
+ * state does not see the wrapper.
  */
 export function guardedClient(
   client: PoolClient,
   transactionEnded: () => boolean,
   transactionPooler: boolean,
 ): PoolClient {
-  // Слушатели, поставленные работой: событие → функции в порядке постановки.
+  // Listeners attached by the work: event → functions in the order they were attached.
   const added = new Map<string | symbol, Array<(...args: unknown[]) => void>>();
   const record = (event: string | symbol, listener: (...args: unknown[]) => void): void => {
     added.set(event, [...(added.get(event) ?? []), listener]);
@@ -97,10 +97,10 @@ export function guardedClient(
       if (typeof value !== 'function') {
         return value;
       }
-      // Свойство самого экземпляра (подмена, шпион теста) — как есть: привязка
-      // давала бы новую функцию на каждое чтение, и `jest.spyOn(client, 'query')`
-      // возвращал бы привязанную копию без API шпиона. Методы прототипа —
-      // привязанными к соединению: состояние драйвера не видит обёртки.
+      // A property of the instance itself (a substitute, a test spy) is returned as is: binding
+      // would create a new function on every read, and `jest.spyOn(client, 'query')`
+      // would return a bound copy without the spy API. Prototype methods are
+      // bound to the connection: the driver state does not see the wrapper.
       const own = Object.hasOwn(target, property);
       const method = (own ? value : value.bind(target)) as (...args: unknown[]) => unknown;
       if (property !== 'query' || (own && !transactionPooler)) {

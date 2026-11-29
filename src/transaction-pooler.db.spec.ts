@@ -23,12 +23,12 @@ const describePooler = adminUrl && poolerUrl ? describe : describe.skip;
 jest.setTimeout(30_000);
 
 /**
- * Настоящий PgBouncer в transaction mode (`scripts/with-pgbouncer.sh`): у пулера
- * ОДНО серверное соединение на базу, и всё сессионное, что оставила наша
- * транзакция, видит следующий клиент пулера — «сосед». У каждого теста своя
- * база, то есть своё серверное соединение пулера: тесты не видят друг друга.
+ * A real PgBouncer in transaction mode (`scripts/with-pgbouncer.sh`): the pooler has
+ * ONE server connection per database, and everything session-level our
+ * transaction left behind is seen by the next client of the pooler, the "neighbour". Every test has its own
+ * database, that is, its own pooler server connection: the tests do not see each other.
  */
-describePooler('transactionPooler на настоящем PgBouncer [нужны PG_TEST_URL и PG_POOLER_URL]', () => {
+describePooler('transactionPooler on a real PgBouncer [requires PG_TEST_URL and PG_POOLER_URL]', () => {
   const role = `pooler_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
   let database: { url: string; drop(): Promise<void> };
   let pool: Pool;
@@ -61,7 +61,7 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     await database?.drop();
   });
 
-  /** Запрос соседа: отдельный клиент пулера, вне наших транзакций. */
+  /** A neighbour query: a separate pooler client, outside our transactions. */
   const neighbor = async <R>(text: string): Promise<{ row: R; pid: number }> => {
     const client = new Client({ connectionString: url });
     await client.connect();
@@ -88,8 +88,8 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
       { transactionPooler: true },
     ) as Promise<number>;
 
-  // Формы, которых текст запроса не видит (EXECUTE строки в DO-блоке): их ловит
-  // сверка состояния серверного соединения после транзакции.
+  // Forms the query text does not show (EXECUTE of a string in a DO block): they are caught by
+  // the server connection state check after the transaction.
   it.each([
     [
       "DO $$BEGIN EXECUTE 'SET search_path = ' || 'leaked'; END$$",
@@ -117,7 +117,7 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
       ':4242:',
     ],
   ])(
-    'сверка: %s — SessionStateLeakError после COMMIT, работа зафиксирована',
+    'check: %s: SessionStateLeakError after COMMIT, the work is committed',
     async (statement, kind, item) => {
       const outcome = await run(async (_tx, client) => {
         await client.query('INSERT INTO public.rows VALUES (1)');
@@ -134,7 +134,7 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     },
   );
 
-  it('сверка: роль сессии (SET ROLE изнутри DO) — SessionStateLeakError', async () => {
+  it('check: the session role (SET ROLE from inside DO): SessionStateLeakError', async () => {
     const outcome = await run(async (_tx, client) =>
       client.query(`DO $$BEGIN EXECUTE 'SET ROLE ${role}'; END$$`),
     );
@@ -146,8 +146,8 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     ]);
   });
 
-  it('сверка после ROLLBACK: работа взяла сессионный лок и отказала — SessionStateLeakError, отказ работы в cause', async () => {
-    const failure = new Error('отказ работы');
+  it('check after ROLLBACK: the work took a session lock and failed: SessionStateLeakError, the work failure in cause', async () => {
+    const failure = new Error('work failure');
     const outcome = await run(async (_tx, client) => {
       await client.query("DO $$BEGIN EXECUTE 'SELECT pg_advisory_' || 'lock(77)'; END$$");
       throw failure;
@@ -163,7 +163,7 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     ]);
   });
 
-  it('повтор не повторяет SessionStateLeakError даже с retry.when → true: работа выполнена один раз', async () => {
+  it('the retry does not retry SessionStateLeakError even with retry.when → true: the work ran once', async () => {
     let calls = 0;
     const outcome = await run(
       async (_tx, client) => {
@@ -178,7 +178,7 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     ]);
   });
 
-  it('законные формы проходят и сверку, и фильтр: SET LOCAL, set_config(…, true) литералом и параметром, ON COMMIT DROP, xact-лок, localSettings, withTenant, SERIALIZABLE', async () => {
+  it('legitimate forms pass both the check and the filter: SET LOCAL, set_config(…, true) as a literal and a parameter, ON COMMIT DROP, an xact lock, localSettings, withTenant, SERIALIZABLE', async () => {
     const outcome = await run(
       async (tx: never, client) => {
         await client.query("SET LOCAL search_path = 'public'");
@@ -199,7 +199,7 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     expect(outcome).toEqual({ value: 'tenant-a' });
   });
 
-  it('чужое состояние до нашей транзакции не вменяется: сосед оставил SET и LISTEN — наша транзакция проходит', async () => {
+  it('foreign state from before our transaction is not blamed on us: the neighbour left SET and LISTEN: our transaction passes', async () => {
     const pid = await ourPid();
     const dirty = new Client({ connectionString: url });
     await dirty.connect();
@@ -216,7 +216,7 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     expect(outcome).toEqual({ value: expect.anything() });
   });
 
-  it('advisory-локи: withAdvisoryLock (xact) под пулером проходит, withSessionAdvisoryLock с transactionPooler — отказ до соединения', async () => {
+  it('advisory locks: withAdvisoryLock (xact) behind a pooler passes, withSessionAdvisoryLock with transactionPooler is refused before connecting', async () => {
     const value = await withAdvisoryLock(drizzle(pool), 'job', async () => 'locked', {
       timeoutMs: 1_000,
       transactionPooler: true,
@@ -236,7 +236,7 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     expect(locks.row).toEqual({ n: 0 });
   });
 
-  /** Сосед занимает освободившееся серверное соединение и оставляет на нём параметр. */
+  /** The neighbour takes the freed server connection and leaves a setting on it. */
   const neighborDirties = async (): Promise<void> => {
     const dirty = new Client({ connectionString: url });
     await dirty.connect();
@@ -247,7 +247,7 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     }
   };
 
-  it('работа сама послала COMMIT, сосед успел изменить освободившееся серверное соединение: ManualTransactionControlError, а не ложная утечка', async () => {
+  it('the work sent COMMIT itself, the neighbour managed to change the freed server connection: ManualTransactionControlError, not a false leak', async () => {
     const outcome = await run(async (tx: never) => {
       await (tx as { execute(q: unknown): Promise<unknown> }).execute(sql`COMMIT`);
       await neighborDirties();
@@ -255,24 +255,24 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     expect(outcome).toEqual({ error: expect.any(ManualTransactionControlError) });
   });
 
-  it('работа сама послала ROLLBACK и отказала, сосед успел изменить серверное соединение: ManualTransactionControlError с исходным отказом в cause, а не ложная утечка', async () => {
-    const failure = new Error('отказ после своего ROLLBACK');
+  it('the work sent ROLLBACK itself and failed, the neighbour managed to change the server connection: ManualTransactionControlError with the original failure in cause, not a false leak', async () => {
+    const failure = new Error('failure after its own ROLLBACK');
     const outcome = await run(async (tx: never) => {
       await (tx as { execute(q: unknown): Promise<unknown> }).execute(sql`ROLLBACK`);
       await neighborDirties();
       throw failure;
     });
-    // С 0.9.0: работа сама завершила транзакцию (25P01 на нашем ROLLBACK) — ручное
-    // управление, а не её отказ как есть; COMMIT это был или ROLLBACK, по 25P01 не различить.
+    // Since 0.9.0: the work ended the transaction itself (25P01 on our ROLLBACK): manual
+    // control, not its failure as is; whether it was COMMIT or ROLLBACK cannot be told by 25P01.
     expect(outcome).toEqual({ error: expect.any(ManualTransactionControlError) });
     expect(((outcome as { error: Error }).error as Error).cause).toBe(failure);
   });
 
-  /** Подменить текст сверки после COMMIT/ROLLBACK отказывающим запросом (как будто сверка упала). */
+  /** Replace the check text after COMMIT/ROLLBACK with a failing query (as if the check failed). */
   const failProbeAfter = (command: string): void => {
     pool.on('connect', (client: PoolClient) => {
       const original = client.query.bind(client) as (...args: unknown[]) => unknown;
-      // biome-ignore lint/suspicious/noExplicitAny: подмена перегруженного метода драйвера
+      // biome-ignore lint/suspicious/noExplicitAny: replacing an overloaded driver method
       (client as any).query = (...args: unknown[]): unknown => {
         const first = args[0] as { text?: unknown; submit?: unknown };
         if (typeof first?.submit === 'function' && String(first.text).startsWith(`${command};`)) {
@@ -283,7 +283,7 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     });
   };
 
-  it('сверка после COMMIT отказала: SessionStateLeakError verified=false, committed=true — а не «отказ COMMIT, не записано»', async () => {
+  it('the check after COMMIT failed: SessionStateLeakError verified=false, committed=true, not "COMMIT failed, not written"', async () => {
     failProbeAfter('COMMIT');
     const outcome = await run(async (_tx, client) => client.query('INSERT INTO public.rows VALUES (3)'));
     const error = (outcome as { error: SessionStateLeakError }).error;
@@ -298,10 +298,10 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     });
   });
 
-  it('сверка после ROLLBACK отказала: SessionStateLeakError verified=false, отказ работы в cause, соединение не уничтожено', async () => {
+  it('the check after ROLLBACK failed: SessionStateLeakError verified=false, the work failure in cause, the connection is not destroyed', async () => {
     failProbeAfter('ROLLBACK');
     const destroyed: unknown[] = [];
-    const failure = new Error('отказ работы');
+    const failure = new Error('work failure');
     const outcome = await run(
       async () => {
         throw failure;
@@ -314,7 +314,7 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     expect(destroyed).toEqual([]);
   });
 
-  it('отказ самого COMMIT (отложенное ограничение): исходный отказ; ROLLBACK после него — без сверки (транзакции уже нет)', async () => {
+  it('a failure of COMMIT itself (a deferred constraint): the original failure; ROLLBACK after it without a check (there is no transaction any more)', async () => {
     const admin = new Client({ connectionString: database.url });
     await admin.connect();
     await admin.query(
@@ -325,7 +325,7 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     const sent: string[] = [];
     pool.on('connect', (client: PoolClient) => {
       const original = client.query.bind(client) as (...args: unknown[]) => unknown;
-      // biome-ignore lint/suspicious/noExplicitAny: подмена перегруженного метода драйвера
+      // biome-ignore lint/suspicious/noExplicitAny: replacing an overloaded driver method
       (client as any).query = (...args: unknown[]): unknown => {
         const first = args[0] as string | { text?: string };
         sent.push(typeof first === 'string' ? first : String(first.text));
@@ -337,14 +337,14 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     expect(sent.filter((text) => text.startsWith('ROLLBACK'))).toEqual(['ROLLBACK']);
   });
 
-  it('проглоченный отказ запроса (COMMIT ответил ROLLBACK) без утечки — CommitRolledBackError, как без пулера', async () => {
+  it('a swallowed query failure (COMMIT answered ROLLBACK) without a leak: CommitRolledBackError, as without a pooler', async () => {
     const outcome = await run(async (_tx, client) => {
       await client.query('SELECT 1/0').catch(() => undefined);
     });
     expect(outcome).toEqual({ error: expect.any(CommitRolledBackError) });
   });
 
-  it('SET TRANSACTION ISOLATION LEVEL первым запросом работы — отказ сервера 25001 (первый запрос — снимок); опция isolationLevel работает', async () => {
+  it('SET TRANSACTION ISOLATION LEVEL as the first query of the work: server refusal 25001 (the first query is the snapshot); the isolationLevel option works', async () => {
     const outcome = await run(async (_tx, client) =>
       client.query('SET TRANSACTION ISOLATION LEVEL SERIALIZABLE'),
     );
@@ -358,11 +358,11 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     expect(level).toEqual({ value: 'serializable' });
   });
 
-  it('sessionStateCheck: false — остаётся только фильтр текста: обход через DO проходит, BEGIN и COMMIT без снимков', async () => {
+  it('sessionStateCheck: false leaves only the text filter: a bypass through DO passes, BEGIN and COMMIT without snapshots', async () => {
     const sent: string[] = [];
     pool.on('connect', (client: PoolClient) => {
       const original = client.query.bind(client) as (...args: unknown[]) => unknown;
-      // biome-ignore lint/suspicious/noExplicitAny: подмена перегруженного метода драйвера
+      // biome-ignore lint/suspicious/noExplicitAny: replacing an overloaded driver method
       (client as any).query = (...args: unknown[]): unknown => {
         const first = args[0] as string | { text?: string };
         sent.push(typeof first === 'string' ? first : String(first.text));
@@ -383,29 +383,29 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
     expect(blocked).toEqual({ error: expect.any(PoolerIncompatibleError) });
   });
 
-  it('sessionStateCheck без transactionPooler — отказ до соединения', async () => {
+  it('sessionStateCheck without transactionPooler: refused before connecting', async () => {
     await expect(
       transactionKeepingFailure(drizzle(pool), async () => 'x', { sessionStateCheck: true }),
-    ).rejects.toThrow('только вместе с transactionPooler');
+    ).rejects.toThrow('only together with transactionPooler');
     expect(pool.totalCount).toBe(0);
   });
 
-  it('отказ работы без утечки — исходный отказ, не обёрнутый', async () => {
-    const failure = new Error('просто отказ');
+  it('a work failure without a leak: the original failure, not wrapped', async () => {
+    const failure = new Error('just a failure');
     const outcome = await run(async () => {
       throw failure;
     });
     expect(outcome).toEqual({ error: failure });
   });
 
-  // Под пулером «соединение пула» клиента — не серверная сессия: SET обработчика
-  // connect уходит вне транзакции на то серверное соединение, которое пулер дал
-  // в тот момент. Параметры, которые сервер сообщает клиенту (ParameterStatus:
-  // TimeZone, application_name, DateStyle, …), PgBouncer запоминает за клиентом
-  // и выставляет на каждом выданном ему серверном соединении; остальные остаются
-  // на серверном соединении — у соседа — и теряются у клиента. Сверка судит
-  // разницу внутри транзакции, поэтому ни то ни другое утечкой не считает.
-  it('параметры connect под пулером: отслеживаемые пулером — у клиента, прочие — на серверном соединении (сосед их видит); сверка не считает их утечкой', async () => {
+  // Behind a pooler the client "pool connection" is not a server session: the SET of the connect
+  // handler goes outside a transaction to the server connection the pooler gave
+  // at that moment. The parameters the server reports to the client (ParameterStatus:
+  // TimeZone, application_name, DateStyle, …) are remembered by PgBouncer for the client
+  // and set on every server connection given to it; the others stay
+  // on the server connection, with the neighbour, and are lost for the client. The check judges
+  // the difference inside the transaction, so it counts neither as a leak.
+  it('connect settings behind a pooler: those tracked by the pooler stay with the client, others stay on the server connection (the neighbour sees them); the check does not count them as a leak', async () => {
     const connectPool = new Pool({ connectionString: url, max: 1 });
     const connectErrors: unknown[] = [];
     connectPool.on('connect', (client: PoolClient) => {
@@ -437,7 +437,7 @@ describePooler('transactionPooler на настоящем PgBouncer [нужны 
       } finally {
         await other.end();
       }
-      // Отслеживаемые вернулись к клиенту, неотслеживаемый — чужой; утечки сверка не видит.
+      // The tracked ones came back to the client, the untracked one is foreign; the check sees no leak.
       expect(await read()).toEqual({ tz: 'Asia/Tokyo', app: 'conn-app', st: '3s' });
       expect(connectErrors).toEqual([]);
     } finally {

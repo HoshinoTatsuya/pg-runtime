@@ -1,13 +1,13 @@
 import { type PoolClient, Query } from 'pg';
 
 /**
- * Запрос из нескольких операторов (простой протокол) с записью тегов
- * завершённых операторов в `completed` (`COMMIT`, `ROLLBACK`, `SELECT 1`) —
- * в том числе когда запрос в целом отказал. Так отказ сверки ПОСЛЕ COMMIT
- * отличается от отказа самого COMMIT: у первого тег COMMIT уже есть.
+ * A multi-statement query (simple protocol) that records the tags of
+ * completed statements in `completed` (`COMMIT`, `ROLLBACK`, `SELECT 1`),
+ * including when the query as a whole failed. This is how a check failure AFTER COMMIT
+ * differs from a failure of COMMIT itself: the first already has the COMMIT tag.
  *
- * Класс запроса берётся у самого соединения (`Client.Query` его копии pg), а
- * не из копии пакета: в монорепозитории копий pg может быть две.
+ * The query class is taken from the connection itself (`Client.Query` of its pg copy), not
+ * from the package's copy: a monorepo may have two copies of pg.
  */
 export function trackedQuery(client: PoolClient, text: string, completed: string[]): Promise<unknown> {
   const QueryClass = (client.constructor as { Query?: typeof Query }).Query ?? Query;

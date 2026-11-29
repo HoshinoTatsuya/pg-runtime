@@ -3,17 +3,17 @@ import type { ClientMisuse } from './types/client-misuse.type';
 
 const MESSAGE: Record<ClientMisuse, string> = {
   [CLIENT_MISUSE.release]:
-    'client.release() внутри работы: соединение вернулось бы в пул посреди транзакции, и следующий вызывающий писал бы в неё; соединение возвращает пакет (transactionKeepingFailure, withSessionAdvisoryLock)',
+    'client.release() inside the work: the connection would return to the pool in the middle of the transaction, and the next caller would write into it; the package returns the connection (transactionKeepingFailure, withSessionAdvisoryLock)',
   [CLIENT_MISUSE.afterEnd]:
-    'запрос через соединение транзакции после её конца: соединение уже в пуле и может принадлежать другому вызывающему',
+    'a query through the transaction connection after the transaction ended: the connection is already in the pool and may belong to another caller',
   [CLIENT_MISUSE.end]:
-    'client.end() внутри работы: соединение закрылось бы посреди транзакции (или сессии лока) мимо пула, и исход COMMIT читался бы как неизвестный; соединение закрывает и возвращает пакет',
+    'client.end() inside the work: the connection would be closed in the middle of the transaction (or the lock session) past the pool, and the COMMIT outcome would read as unknown; the package closes and returns the connection',
 };
 
 /**
- * Работа распорядилась соединением транзакции так, что его получил бы чужой
- * вызывающий. Бросается ДО обращения к пулу и к базе: соединение остаётся
- * за транзакцией.
+ * The work handled the transaction's connection in a way that would give it to a foreign
+ * caller. Thrown BEFORE touching the pool and the database: the connection stays
+ * with the transaction.
  */
 export class TransactionClientMisuseError extends Error {
   public override readonly name = 'TransactionClientMisuseError';

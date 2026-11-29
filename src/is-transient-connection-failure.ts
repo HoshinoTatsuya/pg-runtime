@@ -4,15 +4,15 @@ import { errorChain } from './error-chain';
 import { isConnectionFailure } from './is-connection-failure';
 
 /**
- * Обрыв, который повтор может исправить (`connection-before-work`): обрыв
- * (`isConnectionFailure`), кроме ошибки программы (`TypeError`, `RangeError`,
- * `ReferenceError` в цепочке — серверного кода у неё нет, и обрывом она
- * выглядела бы только по отсутствию кода) и отказа подключения, который
- * повтор не исправит (`PERMANENT_CONNECT_REFUSAL`: пароль, роль, база).
+ * A break that a retry may fix (`connection-before-work`): a break
+ * (`isConnectionFailure`), except a program error (`TypeError`, `RangeError`,
+ * `ReferenceError` in the chain: it has no server code, and it would look like a break
+ * only because the code is missing) and a connection refusal that a
+ * retry will not fix (`PERMANENT_CONNECT_REFUSAL`: password, role, database).
  *
- * Отдельно от `isConnectionFailure`: тот отвечает «ответил ли сервер» —
- * по нему отказ COMMIT судится как «исход неизвестен», и ошибка программы
- * посреди ответа на COMMIT обязана оставаться неизвестным исходом.
+ * Separate from `isConnectionFailure`: that one answers "did the server answer";
+ * a COMMIT failure is judged by it as "outcome unknown", and a program error
+ * in the middle of the answer to COMMIT must stay an unknown outcome.
  */
 export function isTransientConnectionFailure(error: unknown): boolean {
   if (!isConnectionFailure(error)) {

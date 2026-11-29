@@ -17,12 +17,12 @@ const describeDb = adminUrl ? describe : describe.skip;
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Разрыв сессии сервером, пока соединение выдано транзакции: pg-pool снимает
- * свой обработчик 'error' при выдаче, и ошибка без активного запроса — это
- * `emit('error')` без слушателя, то есть падение процесса. Здесь разрыв
- * настоящий: истёкший idle_in_transaction_session_timeout и pg_terminate_backend.
+ * The server breaks the session while the connection is handed to a transaction: pg-pool removes
+ * its 'error' handler on checkout, and an error without an active query is
+ * `emit('error')` without a listener, that is, a process crash. Here the break is
+ * real: an expired idle_in_transaction_session_timeout and pg_terminate_backend.
  */
-describeDb('разрыв соединения транзакции [нужен PG_TEST_URL]', () => {
+describeDb('a transaction connection break [requires PG_TEST_URL]', () => {
   let database: { url: string; drop(): Promise<void> };
 
   beforeAll(async () => {
@@ -41,10 +41,10 @@ describeDb('разрыв соединения транзакции [нужен P
     );
 
   it.each([
-    ['базы нет (3D000)', 'database', '3D000'],
-    ['роль без права входа (класс 28)', 'role', '28000'],
+    ['the database does not exist (3D000)', 'database', '3D000'],
+    ['a role without the login right (class 28)', 'role', '28000'],
   ])(
-    'connection-before-work: отказ подключения, который повтор не исправит (%s), — одна попытка',
+    'connection-before-work: a connection failure that a retry will not fix (%s): one attempt',
     async (_name, kind, code) => {
       const url = new URL(database.url);
       const role = `cf_nologin_${process.pid}`;
@@ -70,7 +70,7 @@ describeDb('разрыв соединения транзакции [нужен P
               },
             }),
           ).catch((error: unknown) => error);
-          // Роль без пароля: под trust сервер отвечает 28000, под паролем — 28P01 (тот же класс 28).
+          // A role without a password: under trust the server answers 28000, under a password 28P01 (the same class 28).
           const got = (failure as { code?: unknown }).code;
           expect(String(got).slice(0, code.length - 3)).toBe(code.slice(0, code.length - 3));
           expect(attempts).toEqual([[1, false, got]]);
@@ -90,7 +90,7 @@ describeDb('разрыв соединения транзакции [нужен P
     ["removeAllListeners('error')", (client: PoolClient) => client.removeAllListeners('error')],
     ['removeAllListeners()', (client: PoolClient) => client.removeAllListeners()],
     [
-      "off('error') каждого слушателя",
+      "off('error') of every listener",
       (client: PoolClient) => {
         for (const listener of client.listeners('error')) {
           client.off('error', listener as (error: Error) => void);
@@ -98,7 +98,7 @@ describeDb('разрыв соединения транзакции [нужен P
       },
     ],
     [
-      "removeListener('error') каждого слушателя",
+      "removeListener('error') of every listener",
       (client: PoolClient) => {
         for (const listener of client.listeners('error')) {
           client.removeListener('error', listener as (error: Error) => void);
@@ -106,7 +106,7 @@ describeDb('разрыв соединения транзакции [нужен P
       },
     ],
   ])(
-    'работа снимает слушатели соединения (%s) — обработчик пакета остаётся: разрыв сервером даёт отказ, а не падение процесса',
+    'the work removes the connection listeners (%s): the package handler stays: a server break gives a refusal, not a process crash',
     async (_name, strip) => {
       const pool = new Pool({ connectionString: database.url, max: 1 });
       pool.on('error', () => undefined);
@@ -121,11 +121,11 @@ describeDb('разрыв соединения транзакции [нужен P
             client.on('error', own);
             counts.push(client.listenerCount('error'));
             strip(client);
-            // Снят только свой слушатель работы; обработчик пакета на месте.
+            // Only the work's own listener is removed; the package handler is in place.
             counts.push(client.listenerCount('error'));
             if (counts[1] !== 1) {
-              // Обработчик пакета снят: разрыв сейчас уронил бы процесс jest — отказ проверкой ниже.
-              return 'снят';
+              // The package handler is removed: a break now would crash the jest process; refused by the check below.
+              return 'removed';
             }
             const pid = (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]?.pid;
             await admin.query('SELECT pg_terminate_backend($1)', [pid]);
@@ -143,7 +143,7 @@ describeDb('разрыв соединения транзакции [нужен P
     },
   );
 
-  it('ссылка на client.query, взятая в работе заранее, после конца транзакции — отказ, а не запрос мимо неё', async () => {
+  it('a reference to client.query taken in the work in advance, after the transaction ended: refused, not a query past it', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     try {
       let late: Promise<unknown> | undefined;
@@ -163,7 +163,7 @@ describeDb('разрыв соединения транзакции [нужен P
     }
   });
 
-  it('сервер прервал простаивающую транзакцию (idle_in_transaction timeout): отказ, процесс жив, соединение уничтожено', async () => {
+  it('the server aborted an idle transaction (idle_in_transaction timeout): refused, the process is alive, connection destroyed', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     const poolErrors: unknown[] = [];
     pool.on('error', (error) => poolErrors.push(error));
@@ -173,7 +173,7 @@ describeDb('разрыв соединения транзакции [нужен P
         drizzle(pool),
         async (tx) => {
           await tx.execute(sql`INSERT INTO cf VALUES ('idle.first')`);
-          // Простой дольше потолка: сервер шлёт FATAL 25P03 без активного запроса.
+          // Idle longer than the ceiling: the server sends FATAL 25P03 without an active query.
           await pause(1_500);
           await tx.execute(sql`INSERT INTO cf VALUES ('idle.second')`);
         },
@@ -186,20 +186,20 @@ describeDb('разрыв соединения транзакции [нужен P
         },
       );
       const failure = await withinSeconds(10, outcome).catch((error: unknown) => error);
-      // Наружу — разрыв с причиной сервера, а не «not queryable» следующего запроса.
+      // What goes out is the break with the server's cause, not the "not queryable" of the next query.
       expect(failure).toBeInstanceOf(TransactionConnectionLostError);
       expect(((failure as Error).cause as { code?: string }).code).toBe('25P03');
       expect(pool.totalCount).toBe(0);
       expect(await names(pool, 'idle.%')).toEqual([]);
       expect(poolErrors).toEqual([]);
-      // Наблюдатель видит уничтожение с причиной сервера — метрика «сломанные соединения».
+      // The observer sees the destruction with the server's cause: the "broken connections" metric.
       expect(destroyed).toEqual([{ stage: 'work', code: '25P03' }]);
     } finally {
       await pool.end();
     }
   });
 
-  it('pg_terminate_backend посреди работы: отказ, процесс жив, следующий вызов получает исправное соединение', async () => {
+  it('pg_terminate_backend in the middle of the work: refused, the process is alive, the next call gets a healthy connection', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     const poolErrors: unknown[] = [];
     pool.on('error', (error) => poolErrors.push(error));
@@ -210,7 +210,7 @@ describeDb('разрыв соединения транзакции [нужен P
         await tx.execute(sql`INSERT INTO cf VALUES ('term.first')`);
         const { rows } = await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
         await admin.query('SELECT pg_terminate_backend($1)', [rows[0]?.pid]);
-        // Разрыв доходит до клиента, пока работа ждёт чужого.
+        // The break reaches the client while the work waits for someone else.
         await pause(500);
         await tx.execute(sql`INSERT INTO cf VALUES ('term.second')`);
       });
@@ -229,13 +229,13 @@ describeDb('разрыв соединения транзакции [нужен P
     }
   });
 
-  it('ROLLBACK на замёрзшем соединении — по потолку: отказ работы наружу, слот пула свободен', async () => {
+  it('ROLLBACK on a frozen connection, by the ceiling: the work failure goes out, the pool slot is free', async () => {
     const target = new URL(database.url);
     const proxy = await startFreezingProxy({ host: target.hostname, port: Number(target.port) });
     const viaProxy = new URL(database.url);
     viaProxy.port = String(proxy.port);
     const pool = new Pool({ connectionString: viaProxy.toString(), max: 1 });
-    const workFailure = new Error('отказ работы при замёрзшей сети');
+    const workFailure = new Error('work failure with a frozen network');
     try {
       const outcome = transactionKeepingFailure(
         drizzle(pool),
@@ -246,11 +246,11 @@ describeDb('разрыв соединения транзакции [нужен P
         },
         { rollbackTimeoutMs: 300 },
       );
-      // Без потолка ROLLBACK ждал бы ответа до таймаута TCP ОС — минуты.
+      // Without a ceiling ROLLBACK would wait for an answer until the OS TCP timeout, minutes.
       await expect(withinSeconds(5, outcome)).rejects.toBe(workFailure);
       expect(pool.totalCount).toBe(0);
       proxy.thaw();
-      // Следующая транзакция получает новое соединение и видит, что откат был.
+      // The next transaction gets a new connection and sees that the rollback happened.
       await withinSeconds(
         5,
         transactionKeepingFailure(drizzle(pool), async (tx) => {
@@ -264,15 +264,15 @@ describeDb('разрыв соединения транзакции [нужен P
     }
   });
 
-  it('обрыв сразу после отправки COMMIT: исход неизвестен (а запись на деле есть), соединение уничтожено', async () => {
+  it('a break right after sending COMMIT: the outcome is unknown (and the row actually exists), connection destroyed', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     pool.on('connect', (client) => {
       const original = client.query.bind(client) as (...args: unknown[]) => unknown;
-      // biome-ignore lint/suspicious/noExplicitAny: подмена перегруженного метода драйвера
+      // biome-ignore lint/suspicious/noExplicitAny: replacing an overloaded driver method
       (client as any).query = (...args: unknown[]): unknown => {
         const pending = original(...args);
         if (args[0] === 'COMMIT') {
-          // COMMIT уже в сокете — сервер его выполнит, а ответ не дойдёт.
+          // COMMIT is already in the socket: the server will execute it, but the answer will not arrive.
           (client as unknown as { connection: { stream: { destroy(): void } } }).connection.stream.destroy();
         }
         return pending;
@@ -284,14 +284,14 @@ describeDb('разрыв соединения транзакции [нужен P
       }).catch((error: unknown) => error);
       expect(outcome).toBeInstanceOf(CommitOutcomeUnknownError);
       expect(pool.totalCount).toBe(0);
-      // Ровно поэтому «упало» было бы враньём: транзакция зафиксирована.
+      // Exactly why "failed" would be a lie: the transaction is committed.
       expect(await names(pool, 'unknown.%')).toEqual(['unknown.x']);
     } finally {
       await pool.end();
     }
   });
 
-  it('сервер отверг COMMIT (отложенное ограничение): исход известен — наружу сам отказ, соединение исправно', async () => {
+  it('the server rejected COMMIT (a deferred constraint): the outcome is known: the refusal itself goes out, connection healthy', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });
     try {
       const outcome = await transactionKeepingFailure(drizzle(pool), async (_tx, client) => {

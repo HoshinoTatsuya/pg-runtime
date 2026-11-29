@@ -1,17 +1,17 @@
 import { createServer, type Server, Socket } from 'node:net';
 
 /**
- * TCP-прокси, который умеет «замёрзнуть»: сокеты открыты, байты не идут ни в
- * одну сторону — как сеть, молча роняющая пакеты (security group, чёрная дыра
- * маршрута, зависший балансировщик). Запрос через замёрзший прокси не получает
- * ни ответа, ни отказа.
+ * A TCP proxy that can "freeze": the sockets are open, bytes go in neither
+ * direction, like a network silently dropping packets (a security group, a route
+ * black hole, a hung load balancer). A query through a frozen proxy gets
+ * neither an answer nor a refusal.
  */
 export const startFreezingProxy = async (target: {
   host: string;
   port: number;
 }): Promise<{ port: number; freeze(): void; thaw(): void; close(): Promise<void> }> => {
   const sockets = new Set<Socket>();
-  // Байты, пришедшие во время заморозки: не отправлены, уйдут после оттаивания.
+  // Bytes that arrived during the freeze: not sent, they go out after thawing.
   const held: Array<{ to: Socket; chunk: Buffer }> = [];
   let frozen = false;
   const forward = (from: Socket, to: Socket): void => {
@@ -38,7 +38,7 @@ export const startFreezingProxy = async (target: {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   if (address === null || typeof address === 'string') {
-    throw new Error('прокси без порта');
+    throw new Error('proxy without a port');
   }
   return {
     port: address.port,

@@ -4,13 +4,13 @@ import { isConnectionFailure } from './is-connection-failure';
 import type { CeilingOutcome } from './types/ceiling-outcome.type';
 
 /**
- * Что сказать вызывающему об отказе COMMIT.
- *  - Сервер ответил на COMMIT ошибкой (ERROR: отложенное ограничение, 40001
- *    при фиксации) — исход известен: не записано; наружу сам отказ.
- *  - Ответа сервера нет (обрыв), но следующий ROLLBACK прошёл на том же
- *    соединении БЕЗ предупреждения 25P01 — транзакция была ещё открыта, COMMIT
- *    до сервера не дошёл: тоже известно, тоже сам отказ.
- *  - Иначе COMMIT мог быть выполнен — `CommitOutcomeUnknownError`.
+ * What to tell the caller about a COMMIT failure.
+ *  - The server answered COMMIT with an error (ERROR: a deferred constraint, 40001
+ *    at commit): the outcome is known, nothing written; the failure itself is thrown.
+ *  - There is no server answer (a break), but the following ROLLBACK succeeded on the same
+ *    connection WITHOUT the 25P01 warning: the transaction was still open, COMMIT
+ *    did not reach the server: also known, also the failure itself.
+ *  - Otherwise COMMIT may have been executed: `CommitOutcomeUnknownError`.
  */
 export function commitFailure(error: unknown, rollback: CeilingOutcome): unknown {
   if (!isConnectionFailure(error)) {

@@ -12,12 +12,12 @@ const adminUrl = process.env.PG_TEST_URL;
 const describeDb = adminUrl ? describe : describe.skip;
 
 /**
- * Контекст RLS — под ролью ПРИЛОЖЕНИЯ, без суперправ: суперпользователь обходит
- * политики, и проверка изоляции под ним зелёная при любой реализации. Пул max=1:
- * следующая транзакция идёт по тому же соединению и увидела бы контекст,
- * оставшийся от предыдущей, — ровно дефект «сессионный SET уезжает соседу».
+ * The RLS context, under the APPLICATION role, without superuser rights: a superuser bypasses
+ * the policies, and an isolation check under it is green with any implementation. Pool max=1:
+ * the next transaction runs on the same connection and would see the context
+ * left over from the previous one: exactly the "a session SET goes to the neighbour" defect.
  */
-describeDb('withTenant и localSettings под RLS [нужен PG_TEST_URL]', () => {
+describeDb('withTenant and localSettings under RLS [requires PG_TEST_URL]', () => {
   const role = `app_${randomUUID().replaceAll('-', '').slice(0, 12)}`;
   let database: { url: string; drop(): Promise<void> };
   let pool: Pool;
@@ -54,22 +54,22 @@ describeDb('withTenant и localSettings под RLS [нужен PG_TEST_URL]', ()
       return result.rows.map((row) => row.body);
     });
 
-  it('роль приложения не обходит RLS (иначе проверка ниже ничего не доказывает)', async () => {
+  it('the application role does not bypass RLS (otherwise the check below proves nothing)', async () => {
     const { rows } = await pool.query<{ superuser: boolean; bypass: boolean }>(
       'SELECT rolsuper AS superuser, rolbypassrls AS bypass FROM pg_roles WHERE rolname = current_user',
     );
     expect(rows).toEqual([{ superuser: false, bypass: false }]);
   });
 
-  it('арендатор видит только свои строки, и контекст не переживает транзакцию', async () => {
+  it('a tenant sees only its own rows, and the context does not outlive the transaction', async () => {
     expect(await visible('a')).toEqual(['a.1', 'a.2']);
-    // Та же сессия (пул max=1), контекста нет — ничего не видно, а не строки «a».
+    // The same session (pool max=1), no context: nothing is visible, not the "a" rows.
     expect(await visible()).toEqual([]);
     expect(await visible('b')).toEqual(['b.1']);
     expect(await visible()).toEqual([]);
   });
 
-  it('localSettings — тот же контекст без отдельного запроса', async () => {
+  it('localSettings: the same context without a separate query', async () => {
     const queries: string[] = [];
     pool.once('acquire', (client) => {
       const original = client.query.bind(client) as (...args: unknown[]) => unknown;
@@ -78,10 +78,10 @@ describeDb('withTenant и localSettings под RLS [нужен PG_TEST_URL]', ()
         queries.push(typeof first === 'string' ? first : (first.text ?? ''));
         return original(...args);
       };
-      // biome-ignore lint/suspicious/noExplicitAny: подмена перегруженного метода драйвера на одну транзакцию
+      // biome-ignore lint/suspicious/noExplicitAny: replacing an overloaded driver method for one transaction
       (client as any).query = spy;
       pool.once('release', () => {
-        // biome-ignore lint/suspicious/noExplicitAny: возврат метода прототипа
+        // biome-ignore lint/suspicious/noExplicitAny: returning a prototype method
         delete (client as any).query;
       });
     });
@@ -91,29 +91,29 @@ describeDb('withTenant и localSettings под RLS [нужен PG_TEST_URL]', ()
       { localSettings: { 'app.tenant_id': 'a' }, lockTimeoutMs: 1_000 },
     );
     expect(rows.map((row) => row.body)).toEqual(['a.1', 'a.2']);
-    // BEGIN, один set_config на всё, запрос работы, COMMIT.
+    // BEGIN, one set_config for everything, the work query, COMMIT.
     expect(queries.filter((text) => text.includes('set_config'))).toHaveLength(1);
     expect(queries).toHaveLength(4);
     expect(await visible()).toEqual([]);
   });
 
-  it('пустой арендатор и параметр без префикса — отказ до запроса', async () => {
-    await expect(visible('')).rejects.toThrow('идентификатор арендатора пуст');
-    await expect(visible('  ')).rejects.toThrow('идентификатор арендатора пуст');
+  it('an empty tenant and a setting without a prefix: refused before the query', async () => {
+    await expect(visible('')).rejects.toThrow('the tenant identifier is empty');
+    await expect(visible('  ')).rejects.toThrow('the tenant identifier is empty');
     await expect(
       transactionKeepingFailure(drizzle(pool), async (tx) => withTenant(tx, 'a', 'tenant_id')),
-    ).rejects.toThrow('вида префикс.имя');
+    ).rejects.toThrow('must look like prefix.name');
   });
 
-  it('localSettings с недопустимым именем или повтором таймаута — отказ до соединения', async () => {
+  it('localSettings with an invalid name or a repeated timeout: refused before connecting', async () => {
     await expect(
       transactionKeepingFailure(drizzle(pool), async () => 'x', { localSettings: { 'a b': '1' } }),
-    ).rejects.toThrow('недопустимое имя параметра «a b»');
+    ).rejects.toThrow('invalid setting name "a b"');
     await expect(
       transactionKeepingFailure(drizzle(pool), async () => 'x', {
         lockTimeoutMs: 100,
         localSettings: { lock_timeout: '5s' },
       }),
-    ).rejects.toThrow('localSettings.lock_timeout задан и опцией таймаута');
+    ).rejects.toThrow('localSettings.lock_timeout is also set by a timeout option');
   });
 });

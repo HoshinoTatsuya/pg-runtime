@@ -1,20 +1,20 @@
 /**
- * `transactionKeepingFailure` вызван внутри работы другой транзакции того же
- * пула. Внешний вызов держит соединение, внутренний ждал бы второе: при `max`
- * параллельных внешних вызовах пул встаёт навсегда. Бросается ДО обращения к
- * пулу. Нужна вложенная транзакция — `tx.transaction(...)` внешней или опция
- * `nested: NESTED_TRANSACTION.savepoint`; нужна независимая — вызов вне работы.
- * Тот же отказ — `withSessionAdvisoryLock` внутри работы транзакции того же
- * пула: ему тоже нужно второе соединение.
+ * `transactionKeepingFailure` was called inside the work of another transaction of the same
+ * pool. The outer call holds a connection, the inner one would wait for a second: with `max`
+ * parallel outer calls the pool stalls forever. Thrown BEFORE touching the
+ * pool. For a nested transaction use the outer `tx.transaction(...)` or the option
+ * `nested: NESTED_TRANSACTION.savepoint`; for an independent one, a call outside the work.
+ * The same refusal: `withSessionAdvisoryLock` inside the work of a transaction of the same
+ * pool: it needs a second connection too.
  */
 export class NestedTransactionError extends Error {
   public override readonly name = 'NestedTransactionError';
 
-  /** `message` — свой текст для вызова, которому нужно своё соединение (`withSessionAdvisoryLock`). */
+  /** `message`: a custom text for a call that needs its own connection (`withSessionAdvisoryLock`). */
   public constructor(
-    message: string = 'transactionKeepingFailure внутри работы транзакции того же пула: внутренний вызов ждал бы второе ' +
-      'соединение, пока внешний держит первое, — взаимная блокировка пула. Вложенная транзакция — ' +
-      'tx.transaction(...) или опция nested: NESTED_TRANSACTION.savepoint; независимая — вызов вне работы',
+    message: string = 'transactionKeepingFailure inside the work of a transaction of the same pool: the inner call would wait for a second ' +
+      'connection while the outer one holds the first, a pool deadlock. For a nested transaction use ' +
+      'tx.transaction(...) or the option nested: NESTED_TRANSACTION.savepoint; for an independent one, a call outside the work',
   ) {
     super(message);
   }

@@ -1,10 +1,10 @@
 import { safeText } from './safe-text';
 
 /**
- * Колбэк опции транзакции (`retry.when`, `wrapFailure`) бросил, разбирая
- * отказ попытки. Наружу — этот отказ: исходный отказ попытки в `cause`
- * (разбор начинается с того, ЧТО упало, а не с ошибки колбэка), отказ колбэка —
- * в `callbackError`. Попытка не повторяется: решение о повторе не принято.
+ * A transaction option callback (`retry.when`, `wrapFailure`) threw while analysing
+ * an attempt's failure. This failure is thrown: the original attempt failure is in `cause`
+ * (the analysis starts from WHAT failed, not from the callback error), the callback failure is
+ * in `callbackError`. The attempt is not retried: no retry decision was made.
  */
 export class TransactionCallbackError extends Error {
   public override readonly name = 'TransactionCallbackError';
@@ -14,8 +14,11 @@ export class TransactionCallbackError extends Error {
     public readonly callbackError: unknown,
     failure: unknown,
   ) {
-    super(`${callback} бросил (${safeText(callbackError)}), разбирая отказ: ${safeText(failure)}`, {
-      cause: failure,
-    });
+    super(
+      `${callback} threw (${safeText(callbackError)}) while analysing the failure: ${safeText(failure)}`,
+      {
+        cause: failure,
+      },
+    );
   }
 }

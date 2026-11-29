@@ -1,20 +1,20 @@
 import { deepFreeze } from '../deep-freeze';
 
 /**
- * К какому состоянию `resetSession` возвращает соединение пула после работы.
+ * Which state `resetSession` returns the pool connection to after the work.
  */
 export const SESSION_BASELINE = {
   /**
-   * По умолчанию: к состоянию, в котором соединение пришло в первую транзакцию
-   * с `resetSession` — со всем, что задал обработчик `pool.on('connect')`
-   * (`SET search_path`, `SET TIME ZONE`, `SET ROLE`, `LISTEN`). Снимок — тем же
-   * запросом и тем же сообщением, что сверка `transactionPooler`, один раз на
-   * соединение.
+   * Default: the state the connection had when it entered its first transaction
+   * with `resetSession`, with everything the `pool.on('connect')` handler set
+   * (`SET search_path`, `SET TIME ZONE`, `SET ROLE`, `LISTEN`). The snapshot is taken with the same
+   * query and in the same message as the `transactionPooler` check, once per
+   * connection.
    */
   connect: 'connect',
   /**
-   * К значениям по умолчанию сессии (`RESET ALL`): остаются параметры старта
-   * сессии и `ALTER ROLE/DATABASE … SET`, заданное на connect теряется. Без снимка.
+   * The session defaults (`RESET ALL`): the session startup parameters and
+   * `ALTER ROLE/DATABASE … SET` stay, what was set on connect is lost. No snapshot.
    */
   defaults: 'defaults',
 } as const;

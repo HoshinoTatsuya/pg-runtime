@@ -1,10 +1,10 @@
 import { safeText } from './safe-text';
 
 /**
- * Отмена пришла в паузе между повторами: новой попытки не будет. Отказ
- * последней попытки (40001, 40P01…) — в `cause`, причина отмены
- * (`signal.reason`) — в `reason`. Раньше наружу уходил только `signal.reason`,
- * и разбор начинался с «отменено» без того, ЧТО повторялось.
+ * Cancellation arrived in the pause between retries: there will be no new attempt. The failure of
+ * the last attempt (40001, 40P01…) is in `cause`, the cancellation reason
+ * (`signal.reason`) is in `reason`. Previously only `signal.reason` was thrown,
+ * and the analysis started from "cancelled" without WHAT was being retried.
  */
 export class TransactionRetryAbortedError extends Error {
   public override readonly name = 'TransactionRetryAbortedError';
@@ -13,7 +13,7 @@ export class TransactionRetryAbortedError extends Error {
     public readonly reason: unknown,
     lastFailure: unknown,
   ) {
-    super(`повтор транзакции отменён (${safeText(reason)}); ` + `последний отказ: ${safeText(lastFailure)}`, {
+    super(`transaction retry cancelled (${safeText(reason)}); ` + `last failure: ${safeText(lastFailure)}`, {
       cause: lastFailure,
     });
   }

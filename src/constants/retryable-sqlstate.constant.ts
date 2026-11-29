@@ -1,6 +1,6 @@
 import { deepFreeze } from '../deep-freeze';
 
-/** SQLSTATE, после которых транзакцию можно повторить целиком (опция `retry`). */
+/** SQLSTATEs after which the transaction may be retried in full (the `retry` option). */
 export const RETRYABLE_SQLSTATE = {
   serializationFailure: '40001',
   deadlockDetected: '40P01',

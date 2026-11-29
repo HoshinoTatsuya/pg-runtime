@@ -11,11 +11,11 @@ import type { TransactionHandle } from './types/transaction-handle.type';
 import type { TransactionOf } from './types/transaction-of.type';
 
 /**
- * Работа в транзакции под advisory-локом транзакции (`pg_advisory_xact_lock`):
- * лок берётся первым оператором, снимается концом транзакции — и при обрыве
- * тоже, без явного unlock. Лок занят дольше `timeoutMs` —
- * `AdvisoryLockTimeoutError`, работа не запускается. Остальные опции — опции
- * `transactionKeepingFailure` (повтор повторяет и взятие лока).
+ * Work in a transaction under a transaction advisory lock (`pg_advisory_xact_lock`):
+ * the lock is taken by the first statement and released by the end of the transaction, also on a
+ * break, without an explicit unlock. If the lock is busy longer than `timeoutMs`,
+ * `AdvisoryLockTimeoutError`, the work does not start. The other options are the options of
+ * `transactionKeepingFailure` (a retry also retries taking the lock).
  */
 export async function withAdvisoryLock<
   T,
@@ -40,8 +40,8 @@ export async function withAdvisoryLock<
         wait.timeoutMs,
         wait.pollMs,
         options.signal,
-        // Сокет закрыт на запросе опроса: транзакция увидит обрыв на ROLLBACK
-        // и уничтожит соединение сама.
+        // The socket was closed on a polling query: the transaction will see the break on ROLLBACK
+        // and destroy the connection itself.
         () => undefined,
       );
       return work(tx, client);

@@ -1,16 +1,16 @@
 import { deepFreeze } from '../deep-freeze';
 
 /**
- * Что работа сделала с соединением транзакции не так. Значение — в поле
- * `misuse` у `TransactionClientMisuseError`: вызывающий сравнивает с константой,
- * а не со строкой.
+ * What the work did wrong with the transaction's connection. The value is in the
+ * `misuse` field of `TransactionClientMisuseError`: the caller compares it with the constant,
+ * not with a string.
  */
 export const CLIENT_MISUSE = {
-  /** `client.release()` внутри работы: соединение ушло бы в пул посреди транзакции. */
+  /** `client.release()` inside the work: the connection would go to the pool in the middle of the transaction. */
   release: 'release',
-  /** Запрос через соединение после конца транзакции: оно уже у другого вызывающего. */
+  /** A query through the connection after the transaction ended: it already belongs to another caller. */
   afterEnd: 'after-end',
-  /** `client.end()` внутри работы: соединение закрылось бы посреди транзакции мимо пула. */
+  /** `client.end()` inside the work: the connection would be closed in the middle of the transaction past the pool. */
   end: 'end',
 } as const;
 

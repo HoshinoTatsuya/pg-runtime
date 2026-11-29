@@ -1,6 +1,6 @@
 {
   "name": "@hoshinotatsuya/pg-runtime",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "description": "Postgres transactions for drizzle-orm and node-postgres that never leak, poison or misreport a pool connection: safe BEGIN/COMMIT/ROLLBACK, retries, savepoints, advisory locks, RLS context and transaction-pooler (PgBouncer) guards.",
   "keywords": [
     "postgres",

@@ -3,14 +3,14 @@ import { safeText } from './safe-text';
 import { TransactionConnectionLostError } from './transaction-connection-lost.error';
 
 /**
- * Сессия `withSessionAdvisoryLock` разорвана, пока шла работа
- * (`pg_terminate_backend`, рестарт, failover, обрыв сокета): сервер снял лок
- * вместе с сессией, и другая сессия могла взять его ДО конца работы —
- * взаимное исключение нарушено. То, что работа зафиксировала своими
- * транзакциями, зафиксировано; результат работы вызывающему не отдаётся.
- * Стадия — `work`, причина разрыва — в `cause`, отказ работы, если был, — в
- * `workError`. Подкласс `TransactionConnectionLostError`: разбор по нему
- * продолжает работать.
+ * The `withSessionAdvisoryLock` session was broken while the work was running
+ * (`pg_terminate_backend`, restart, failover, socket break): the server released the lock
+ * together with the session, and another session could have taken it BEFORE the work ended;
+ * mutual exclusion is violated. What the work committed in its own
+ * transactions is committed; the work's result is not returned to the caller.
+ * The stage is `work`, the cause of the break is in `cause`, the work's failure, if any, is in
+ * `workError`. A subclass of `TransactionConnectionLostError`: handling based on it
+ * keeps working.
  */
 export class AdvisoryLockLostError extends TransactionConnectionLostError {
   public override readonly name: string = 'AdvisoryLockLostError';
@@ -22,7 +22,7 @@ export class AdvisoryLockLostError extends TransactionConnectionLostError {
   ) {
     super(TRANSACTION_STAGE.work, cause, workError);
     this.message =
-      `сессия advisory-лока ${lock} разорвана во время работы: сервер снял лок, и другая сессия могла ` +
-      `взять его до конца работы — взаимное исключение нарушено (${safeText(cause)})`;
+      `advisory lock ${lock} session was broken during the work: the server released the lock, and another session could ` +
+      `have taken it before the work ended; mutual exclusion is violated (${safeText(cause)})`;
   }
 }

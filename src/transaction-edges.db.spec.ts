@@ -28,7 +28,7 @@ jest.setTimeout(30_000);
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Наблюдатель, записывающий события строками. */
+/** An observer that records events as strings. */
 const recorder = (): { events: string[]; observer: TransactionObserver } => {
   const events: string[] = [];
   return {
@@ -43,11 +43,11 @@ const recorder = (): { events: string[]; observer: TransactionObserver } => {
 };
 
 /**
- * Краевые случаи транзакции на настоящей базе: распоряжение соединением из
- * работы, опции под точкой сохранения, стадия отказов запросов пакета внутри
- * транзакции, базовая линия роли и формы, о которых судит сам сервер.
+ * Edge cases of a transaction on a real database: the work disposing of the connection,
+ * options under a savepoint, the stage of failures of the package queries inside
+ * a transaction, the role baseline and forms that the server itself judges.
  */
-describeDb('transactionKeepingFailure: краевые случаи [нужен PG_TEST_URL]', () => {
+describeDb('transactionKeepingFailure: edge cases [requires PG_TEST_URL]', () => {
   const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
   const login = `edge_login_${suffix}`;
   const group = `edge_group_${suffix}`;
@@ -95,15 +95,15 @@ describeDb('transactionKeepingFailure: краевые случаи [нужен P
     (await pool.query<{ name: string }>('SELECT name FROM edge ORDER BY name')).rows.map((row) => row.name);
 
   it.each([
-    ['retry по коду 40001', 'code', { attempts: 3 }],
-    ['retry.when всегда true', 'when', { attempts: 3, on: [], when: () => true }],
+    ['retry by code 40001', 'code', { attempts: 3 }],
+    ['retry.when always true', 'when', { attempts: 3, on: [], when: () => true }],
   ] as const)(
-    'ручной COMMIT, затем throw (%s) — ManualTransactionControlError с ошибкой работы в cause, без повтора',
+    'a manual COMMIT, then throw (%s): ManualTransactionControlError with the work error in cause, no retry',
     async (_name, kind, retry) => {
       const pool = newPool();
       const tag = `manual.throw.${kind}`;
       const { events, observer } = recorder();
-      const workError = Object.assign(new Error('сбой после ручного COMMIT'), { code: '40001' });
+      const workError = Object.assign(new Error('failure after a manual COMMIT'), { code: '40001' });
       let calls = 0;
       const failure = await withinSeconds(
         10,
@@ -123,17 +123,17 @@ describeDb('transactionKeepingFailure: краевые случаи [нужен P
         expect((failure as Error).cause).toBe(workError);
         expect(calls).toBe(1);
         expect(events).toEqual(['acquired', 'failed 1 work false']);
-        // Часть до ручного COMMIT зафиксирована отдельно — об этом и говорит отказ.
+        // The part before the manual COMMIT is committed separately: that is what the refusal says.
         expect((await names(pool)).filter((name) => name.startsWith(tag))).toEqual([`${tag}.1`]);
         expect([pool.totalCount, pool.idleCount]).toEqual([1, 1]);
       } finally {
-        // Таблица общая для набора: зафиксированная часть не должна попасть в чужие проверки.
+        // The table is shared by the suite: the committed part must not get into other checks.
         await pool.query('DELETE FROM edge WHERE name LIKE $1', [`${tag}.%`]);
       }
     },
   );
 
-  it('client.end() из работы — TransactionClientMisuseError: транзакция откатана ROLLBACK, соединение исправно в пуле', async () => {
+  it('client.end() from the work: TransactionClientMisuseError: the transaction is rolled back with ROLLBACK, connection healthy in the pool', async () => {
     const pool = newPool();
     const failure = await withinSeconds(
       5,
@@ -148,16 +148,16 @@ describeDb('transactionKeepingFailure: краевые случаи [нужен P
     expect(await names(pool)).toEqual([]);
   });
 
-  it('под точкой сохранения transactionPooler: true без него у внешней — отказ; у внешней задан — защита действует', async () => {
+  it('under a savepoint, transactionPooler: true without it on the outer one: refused; set on the outer one: the protection works', async () => {
     const pool = newPool();
     const refused = await transactionKeepingFailure(drizzle(pool), () =>
-      transactionKeepingFailure(drizzle(pool), async () => 'вложенная', {
+      transactionKeepingFailure(drizzle(pool), async () => 'nested', {
         nested: NESTED_TRANSACTION.savepoint,
         transactionPooler: true,
       }),
     ).catch((error: unknown) => error);
-    expect((refused as Error).message).toContain('под точкой сохранения transactionPooler: true');
-    // Двойник: внешняя под защитой — вложенная с тем же флагом проходит, и SET в ней отвергает фильтр.
+    expect((refused as Error).message).toContain('transactionPooler: true under a savepoint');
+    // The counterpart: the outer one is protected: the nested one with the same flag passes, and the filter rejects SET in it.
     const guarded = await transactionKeepingFailure(
       drizzle(pool),
       () =>
@@ -174,7 +174,7 @@ describeDb('transactionKeepingFailure: краевые случаи [нужен P
     expect([pool.totalCount, pool.idleCount]).toEqual([1, 1]);
   });
 
-  it('observer под точкой сохранения не вызывается (соединение и попытки — внешней), опция не отвергается', async () => {
+  it('observer under a savepoint is not called (the connection and attempts belong to the outer one), the option is not rejected', async () => {
     const pool = newPool();
     const outer = recorder();
     const inner = recorder();
@@ -190,30 +190,30 @@ describeDb('transactionKeepingFailure: краевые случаи [нужен P
     expect([outer.events, inner.events]).toEqual([['acquired'], []]);
   });
 
-  it('базовая линия, которую уборка не вернёт (временная таблица с connect), — отказ стадии work: ROLLBACK, без уничтожения и без повтора как обрыва', async () => {
+  it('a baseline the cleanup cannot restore (a temporary table from connect): refused at the work stage: ROLLBACK, no destruction and no retry as a break', async () => {
     const pool = newPool(['CREATE TEMP TABLE conn_tmp (x int)']);
     const { events, observer } = recorder();
-    const failure = await transactionKeepingFailure(drizzle(pool), async () => 'не дошло', {
+    const failure = await transactionKeepingFailure(drizzle(pool), async () => 'not reached', {
       resetSession: true,
       retry: { attempts: 3, on: [RETRY_REASON.connectionBeforeWork], backoffMs: 1 },
       observer,
     }).catch((error: unknown) => error);
     expect((failure as Error).message).toContain(
-      'resetSession не вернёт соединение к состоянию после connect',
+      'resetSession cannot return the connection to its state after connect',
     );
     expect(events).toEqual(['acquired', `failed 1 ${TRANSACTION_STAGE.work} false`]);
-    // Соединение то же (не уничтожено) и без открытой транзакции.
+    // The same connection (not destroyed) and without an open transaction.
     const state = await pool.query<{ temp: string | null; open: boolean }>(
       "SELECT to_regclass('pg_temp.conn_tmp')::text AS temp, transaction_timestamp() <> statement_timestamp() AS open",
     );
     expect([pool.totalCount, state.rows[0]]).toEqual([1, { temp: 'conn_tmp', open: false }]);
   });
 
-  it('отказ сброса resetAppSettings — стадия work (транзакция ещё открыта): ROLLBACK, запись не зафиксирована, соединение исправно', async () => {
+  it('a resetAppSettings reset failure is the work stage (the transaction is still open): ROLLBACK, the row is not committed, connection healthy', async () => {
     const pool = newPool();
     pool.on('connect', (client) => {
       const original = client.query.bind(client) as (...args: unknown[]) => unknown;
-      // biome-ignore lint/suspicious/noExplicitAny: подмена перегруженного метода драйвера
+      // biome-ignore lint/suspicious/noExplicitAny: replacing an overloaded driver method
       (client as any).query = (...args: unknown[]): unknown =>
         args[0] === APP_SETTINGS_RESET_SQL ? original('SELECT 1/0') : original(...args);
     });
@@ -230,7 +230,7 @@ describeDb('transactionKeepingFailure: краевые случаи [нужен P
     expect([pool.totalCount, pool.idleCount, await names(pool)]).toEqual([1, 1, []]);
   });
 
-  it("sessionBaseline: 'defaults' сохраняет роль из ALTER ROLE … SET role: уборка возвращает её, а не вошедшего пользователя", async () => {
+  it("sessionBaseline: 'defaults' keeps the role from ALTER ROLE … SET role: the cleanup restores it, not the logged-in user", async () => {
     const url = new URL(database.url);
     url.username = login;
     url.password = 'p';
@@ -239,7 +239,7 @@ describeDb('transactionKeepingFailure: краевые случаи [нужен P
       transactionKeepingFailure(drizzle(pool), async (_tx, client) => {
         return (await client.query<{ u: string }>('SELECT current_user::text AS u')).rows[0]?.u as string;
       });
-    // Контроль: свежая сессия — под ролью из ALTER ROLE, не под вошедшим.
+    // Control: a fresh session runs under the role from ALTER ROLE, not under the logged-in one.
     expect(await currentUser()).toBe(group);
     await transactionKeepingFailure(
       drizzle(pool),
@@ -252,7 +252,7 @@ describeDb('transactionKeepingFailure: краевые случаи [нужен P
     expect([await currentUser(), pool.totalCount]).toEqual([group, 1]);
   });
 
-  it('снимок сессии: role и session_authorization не видны в pg_settings — восстанавливаются только явным блоком ролей', async () => {
+  it('session snapshot: role and session_authorization are not visible in pg_settings: they are restored only by the explicit roles block', async () => {
     const pool = newPool();
     const client = await pool.connect();
     try {
@@ -266,7 +266,7 @@ describeDb('transactionKeepingFailure: краевые случаи [нужен P
     }
   });
 
-  it('сервер: set_config с именованным is_local отвергает (42883), имена параметров без регистра, имя из трёх частей допустимо', async () => {
+  it('server: rejects set_config with a named is_local (42883), setting names are case-insensitive, a three-part name is allowed', async () => {
     const pool = newPool();
     const named = await pool
       .query("SELECT set_config('a.b', '1', is_local => true)")
@@ -284,7 +284,7 @@ describeDb('transactionKeepingFailure: краевые случаи [нужен P
     expect(seen).toEqual({ tenant: 't-7', upper: '2' });
   });
 
-  it('idle_session_timeout (57P05) приходит с severity FATAL — распознаётся как обрыв без отдельного кода в списке', async () => {
+  it('idle_session_timeout (57P05) arrives with severity FATAL: recognized as a break without a separate code in the list', async () => {
     const client = new Client({ connectionString: database.url });
     const errors: unknown[] = [];
     client.on('error', (error) => errors.push(error));
@@ -294,7 +294,7 @@ describeDb('transactionKeepingFailure: краевые случаи [нужен P
       await pause(100);
     }
     await client.end().catch(() => undefined);
-    // Первый — ответ сервера; следом pg сообщает о закрытом сокете.
+    // The first is the server answer; then pg reports the closed socket.
     expect(errors.length).toBeGreaterThan(0);
     expect([(errors[0] as { code?: unknown }).code, (errors[0] as { severity?: unknown }).severity]).toEqual([
       '57P05',

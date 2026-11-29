@@ -1,28 +1,28 @@
 import { deepFreeze } from '../deep-freeze';
 
 /**
- * Виды состояния серверного соединения, которое переживает транзакцию:
- * под пулером в transaction mode его получает следующий клиент пулера.
- * Значение — колонка запроса сверки (`SESSION_PROBE_SQL`).
+ * Kinds of server connection state that outlive the transaction:
+ * behind a pooler in transaction mode the next pooler client gets it.
+ * The value is a column of the check query (`SESSION_PROBE_SQL`).
  */
 export const SESSION_STATE_KIND = {
   /**
-   * Параметр Postgres со значением сессии: `SET` без LOCAL, `set_config(…, false)`,
-   * `SET SESSION CHARACTERISTICS`. Свои параметры (`app.*`) Postgres не показывает
-   * ни в `pg_settings`, ни в `SHOW ALL` — их ловит только фильтр текста.
+   * A Postgres setting with a session value: `SET` without LOCAL, `set_config(…, false)`,
+   * `SET SESSION CHARACTERISTICS`. Postgres does not show own settings (`app.*`)
+   * either in `pg_settings` or in `SHOW ALL`; only the text filter catches them.
    */
   setting: 'setting',
-  /** Роль сессии: `SET ROLE`, `SET SESSION AUTHORIZATION`. */
+  /** Session role: `SET ROLE`, `SET SESSION AUTHORIZATION`. */
   role: 'role',
-  /** Объект во временной схеме: таблица без ON COMMIT DROP, последовательность, представление, функция, тип. */
+  /** An object in the temporary schema: a table without ON COMMIT DROP, a sequence, view, function, type. */
   temporaryObject: 'temporary_object',
-  /** Курсор WITH HOLD. */
+  /** A WITH HOLD cursor. */
   holdableCursor: 'holdable_cursor',
-  /** Подготовленный оператор (`PREPARE`, именованный оператор протокола). */
+  /** A prepared statement (`PREPARE`, a named protocol statement). */
   preparedStatement: 'prepared_statement',
-  /** Подписка `LISTEN`. */
+  /** A `LISTEN` subscription. */
   listenChannel: 'listen_channel',
-  /** Сессионный advisory-лок. */
+  /** A session advisory lock. */
   advisoryLock: 'advisory_lock',
 } as const;
 

@@ -6,21 +6,21 @@ import { quotedIdentifier } from './quoted-identifier';
 import type { SessionState } from './types/session-state.type';
 
 /**
- * Запрос уборки сессии, возвращающий соединение к базовой линии `connect`:
- * `SESSION_RESET_SQL` (сносит всё сессионное, в том числе заданное на connect) и
- * следом — восстановление снимка, взятого `SESSION_PROBE_SQL` в первой
- * транзакции соединения: параметры Postgres (`set_config(…, false)`), сессионная
- * роль и `SET ROLE`, подписки `LISTEN`. Порядок: параметры — пока сессия под
- * исходным пользователем (у него прав на их установку больше всего), затем
- * `session_authorization`, затем `role` (смена пользователя сессии снимает роль).
- * Всё одним простым запросом — одной неявной транзакцией: `UNLISTEN *` и
- * повторный `LISTEN` применяются вместе при её фиксации, уведомления канала
- * между ними не теряются.
+ * Session cleanup query that returns the connection to the `connect` baseline:
+ * `SESSION_RESET_SQL` (removes everything session-level, including what was set on connect) and
+ * then restoring the snapshot taken by `SESSION_PROBE_SQL` in the connection's first
+ * transaction: Postgres settings (`set_config(…, false)`), the session
+ * role and `SET ROLE`, `LISTEN` subscriptions. Order: settings while the session runs as the
+ * original user (it has the most privileges to set them), then
+ * `session_authorization`, then `role` (changing the session user resets the role).
+ * All in one simple query, in one implicit transaction: `UNLISTEN *` and the
+ * repeated `LISTEN` are applied together when it commits, and channel notifications
+ * between them are not lost.
  *
- * Временные объекты, курсоры WITH HOLD и сессионные advisory-локи вернуть
- * нельзя (содержимое таблицы, позиция курсора, владение локом): если они есть
- * в снимке — отказ, а не тихая потеря. Подготовленные операторы уборка не
- * снимает — они переживают её и так.
+ * Temporary objects, WITH HOLD cursors and session advisory locks cannot be restored
+ * (table contents, cursor position, lock ownership): if they are in
+ * the snapshot, it is a refusal, not a silent loss. The cleanup does not remove prepared
+ * statements: they survive it anyway.
  */
 export function sessionResetSql(baseline: SessionState): string {
   const unrestorable = [
@@ -30,9 +30,9 @@ export function sessionResetSql(baseline: SessionState): string {
   ].flatMap((kind) => baseline[kind].map((item) => `${kind}: ${item}`));
   if (unrestorable.length > 0) {
     throw new Error(
-      `transactionKeepingFailure: resetSession не вернёт соединение к состоянию после connect — на нём уже ` +
-        `есть то, что уборка снимет безвозвратно (${unrestorable.join('; ')}). Создавайте это в транзакции ` +
-        `(ON COMMIT DROP, pg_advisory_xact_lock) или задайте sessionBaseline: 'defaults'`,
+      `transactionKeepingFailure: resetSession cannot return the connection to its state after connect: it already ` +
+        `has what the cleanup would remove irreversibly (${unrestorable.join('; ')}). Create these in a transaction ` +
+        `(ON COMMIT DROP, pg_advisory_xact_lock) or set sessionBaseline: 'defaults'`,
     );
   }
   const statements = [SESSION_RESET_SQL];
@@ -48,10 +48,10 @@ export function sessionResetSql(baseline: SessionState): string {
   const sessionUser = role.get('session_user');
   const currentUser = role.get('current_user');
   if (sessionUser === undefined || currentUser === undefined || role.size !== 2) {
-    throw new Error('снимок состояния соединения не разобран: нет session_user или current_user');
+    throw new Error('connection state snapshot not parsed: no session_user or current_user');
   }
-  // После `SET SESSION AUTHORIZATION DEFAULT` пользователь сессии — вошедший;
-  // менять его, только если на connect его сменили.
+  // After `SET SESSION AUTHORIZATION DEFAULT` the session user is the one who logged in;
+  // change it only if it was changed on connect.
   statements.push(
     `SELECT pg_catalog.set_config('session_authorization', ${dollarQuoted(sessionUser)}, false) ` +
       `WHERE session_user OPERATOR(pg_catalog.<>) ${dollarQuoted(sessionUser)}`,
