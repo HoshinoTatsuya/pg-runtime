@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm';
 
 import { SETTING_NAME_PATTERN } from './constants/setting-name.constant';
 import { TRANSACTION_DEFAULTS } from './constants/transaction-defaults.constant';
+import { ownQueryError } from './own-query-error';
 import { safeText } from './safe-text';
 import { textDefect } from './text-defect';
 import type { SqlExecutor } from './types/sql-executor.type';
@@ -49,5 +50,11 @@ export async function withTenant(
       `withTenant: setting "${safeText(setting)}" must look like prefix.name or prefix.part.name (an own Postgres setting)`,
     );
   }
-  await tx.execute(sql`SELECT set_config(${setting}, ${tenantId}, true)`);
+  try {
+    await tx.execute(sql`SELECT set_config(${setting}, ${tenantId}, true)`);
+  } catch (error) {
+    // `tx` kept past the end of its transaction: the package's TransactionClientMisuseError, not
+    // drizzle's DrizzleQueryError around it (drizzle's one is in its `queryError`).
+    throw ownQueryError(error);
+  }
 }

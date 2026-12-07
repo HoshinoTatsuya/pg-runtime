@@ -508,20 +508,6 @@ export function createPoolerDb(connectionString: string) {
   return drizzle({ client: pool });
 }
 
-/** The first error of `type` in the `cause` chain: through `tx`, drizzle wraps it in its DrizzleQueryError. */
-export function causeOf<T extends Error>(
-  error: unknown,
-  type: abstract new (...args: never[]) => T,
-): T | undefined {
-  for (let current = error, depth = 0; current instanceof Error && depth < 10; depth += 1) {
-    if (current instanceof type) {
-      return current;
-    }
-    current = current.cause;
-  }
-  return undefined;
-}
-
 export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
   try {
     await transactionKeepingFailure(
@@ -533,10 +519,9 @@ export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
       { transactionPooler: true, resetAppSettings: ['app.request_reason'] },
     );
   } catch (error) {
-    const refused = causeOf(error, PoolerIncompatibleError);
-    if (refused) {
+    if (error instanceof PoolerIncompatibleError) {
       // A session-level statement (SET without LOCAL, LISTEN, PREPARE, …) was refused before it was sent;
-      // refused.problems names it. Sent through tx it is the cause of drizzle's error, through client directly.
+      // error.problems names it, error.queryError?.query is the statement when it went through tx.
     }
     if (error instanceof SessionStateLeakError) {
       // The work changed server session state bypassing the text filter (DO block, function, EXECUTE).
@@ -580,9 +565,14 @@ export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
 Тексты ошибок на английском; сверяйте класс и поля, а не текст.
 
 Ошибка, которую пакет поднимает изнутри запроса (`PoolerIncompatibleError`, `TransactionClientMisuseError` на запрос
-после работы), приходит как `cause` у `DrizzleQueryError` из drizzle, если запрос шёл через `tx` (drizzle
-оборачивает всё, что бросил его запрос), и напрямую — если через сырой `client`. Ищите её по цепочке `cause`, как
-делает `causeOf` в примере для пулера выше.
+через `tx`, чья работа уже закончилась), доходит до вызывающего `transactionKeepingFailure`, `withAdvisoryLock`,
+`withTenant` и вложенного (savepoint) вызова сама по себе, и `instanceof` работает, даже если запрос шёл через `tx`.
+drizzle оборачивает всё, что бросил его запрос, в свой `DrizzleQueryError`; пакет достаёт из этой обёртки свою
+ошибку, а обёртку drizzle оставляет в `error.queryError` (`query` — текст запроса, `params` — его параметры).
+Свойство неперечисляемое: его `cause` — сама ошибка. Разворачиваются только ошибки пакета: ошибка сервера через `tx`
+остаётся `DrizzleQueryError` из drizzle с ошибкой сервера в `cause`, а ваша собственная обёртка (или результат
+`wrapFailure`) бросается как есть. Запрос через `tx`, вызванный вне этих функций (промис, переживший работу), по-прежнему
+падает ошибкой drizzle, ошибка пакета — в её `cause`.
 
 | Класс | Когда | Поля | Повтор |
 |---|---|---|---|
@@ -593,11 +583,11 @@ export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
 | `TransactionLeftOpenError` | работа `withSessionAdvisoryLock` оставила открытую или прерванную транзакцию | `lock`, `cause` | нет |
 | `AdvisoryLockTimeoutError` | лок не взят за `timeoutMs`; работа не запускалась | `key`, `timeoutMs`, `code = '55P03'` | с `retry.on: ['lock-timeout']` |
 | `NestedTransactionError` | вызов внутри транзакции того же пула | — | нет |
-| `TransactionClientMisuseError` | `release()`/`end()` в работе или запрос после её конца | `misuse` (`CLIENT_MISUSE`) | нет |
+| `TransactionClientMisuseError` | `release()`/`end()` в работе или запрос после её конца | `misuse` (`CLIENT_MISUSE`), `queryError` | нет |
 | `ManualTransactionControlError` | работа сама послала `COMMIT`/`ROLLBACK` (по предупреждению 25P01) | `cause` | никогда |
 | `TransactionRetryAbortedError` | `signal` отменил паузу между повторами | `reason`, `cause` (последний отказ) | — |
 | `TransactionCallbackError` | бросил `retry.when` или `wrapFailure` | `callback`, `callbackError`, `cause` | нет |
-| `PoolerIncompatibleError` | сессионный оператор или настройка под `transactionPooler` | `problems` | нет |
+| `PoolerIncompatibleError` | сессионный оператор или настройка под `transactionPooler` | `problems`, `queryError` | нет |
 | `SessionStateLeakError` | состояние серверной сессии изменилось за транзакцию | `changes`, `committed`, `verified`, `probeError` | никогда |
 | `Error` / `RangeError` | неверные аргументы или опции, база не над пулом | — | — |
 

@@ -8,7 +8,7 @@
 // own_tx = true: this statement runs in its OWN transaction, so a non-empty v is session state left
 // on the server connection (look for SET without LOCAL); own_tx = false: we are inside a transaction
 // somebody did not close (look for a missing COMMIT).
-import { chainOf, describeError, main, report, requiredEnv, withDatabase } from './lib/harness.mjs';
+import { describeError, main, report, requiredEnv, withDatabase } from './lib/harness.mjs';
 
 const DIAGNOSTIC =
   "SELECT current_setting('app.tenant_id', true) AS v, (now() = statement_timestamp()) AS own_tx";
@@ -68,15 +68,15 @@ await main(
         () => ({}),
         (error) => ({ error }),
       );
-    // The SET went through tx.execute, so drizzle wraps the refusal in its DrizzleQueryError: the
-    // package's error is the `cause` (a query sent through the second argument, the raw client, gets it
-    // directly).
-    const refusal = chainOf(refused.error).find((e) => e instanceof runtime.PoolerIncompatibleError);
+    // The SET went through tx.execute, so drizzle wrapped the refusal in its DrizzleQueryError; the package
+    // takes its own error out of that wrapper, so the caller's instanceof holds, and keeps drizzle's one
+    // in `queryError`.
+    const refusal = refused.error instanceof runtime.PoolerIncompatibleError ? refused.error : undefined;
     const afterRefused = await diagnose(after.neighbour);
     report(
       'AFTER',
       'the same work in transactionKeepingFailure(..., { transactionPooler: true })',
-      `${refusal ? `rejected before sending: ${describeError(refused.error)}; problems: ${JSON.stringify(refusal.problems)}` : `not refused: ${refused.error ? describeError(refused.error) : 'resolved'}`}; B sees ${afterRefused.text}`,
+      `${refusal ? `rejected before sending: ${describeError(refusal)}; problems: ${JSON.stringify(refusal.problems)}; queryError.query: ${JSON.stringify(refusal.queryError?.query)}` : `not refused as PoolerIncompatibleError: ${refused.error ? describeError(refused.error) : 'resolved'}`}; B sees ${afterRefused.text}`,
       refusal !== undefined && afterRefused.v !== 'tenant-a',
     );
 

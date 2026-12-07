@@ -732,7 +732,8 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
       const failure = await Promise.resolve()
         .then(() => kept?.execute(sql`INSERT INTO tkf VALUES ('after-end.tx')`))
         .catch((error: unknown) => error);
-      // drizzle wraps the driver failure in DrizzleQueryError, the original one in cause.
+      // Called outside the package's functions, nothing unwraps it: drizzle's DrizzleQueryError, the package's
+      // error in cause.
       const misuse = (failure as { cause?: unknown }).cause;
       expect(misuse).toBeInstanceOf(TransactionClientMisuseError);
       expect((misuse as TransactionClientMisuseError).misuse).toBe(CLIENT_MISUSE.afterEnd);

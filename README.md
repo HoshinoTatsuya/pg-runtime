@@ -512,20 +512,6 @@ export function createPoolerDb(connectionString: string) {
   return drizzle({ client: pool });
 }
 
-/** The first error of `type` in the `cause` chain: through `tx`, drizzle wraps it in its DrizzleQueryError. */
-export function causeOf<T extends Error>(
-  error: unknown,
-  type: abstract new (...args: never[]) => T,
-): T | undefined {
-  for (let current = error, depth = 0; current instanceof Error && depth < 10; depth += 1) {
-    if (current instanceof type) {
-      return current;
-    }
-    current = current.cause;
-  }
-  return undefined;
-}
-
 export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
   try {
     await transactionKeepingFailure(
@@ -537,10 +523,9 @@ export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
       { transactionPooler: true, resetAppSettings: ['app.request_reason'] },
     );
   } catch (error) {
-    const refused = causeOf(error, PoolerIncompatibleError);
-    if (refused) {
+    if (error instanceof PoolerIncompatibleError) {
       // A session-level statement (SET without LOCAL, LISTEN, PREPARE, …) was refused before it was sent;
-      // refused.problems names it. Sent through tx it is the cause of drizzle's error, through client directly.
+      // error.problems names it, error.queryError?.query is the statement when it went through tx.
     }
     if (error instanceof SessionStateLeakError) {
       // The work changed server session state bypassing the text filter (DO block, function, EXECUTE).
@@ -585,9 +570,14 @@ is slow" from "the pool is too small".
 Error messages are written in English; match on classes and fields, not on message text.
 
 An error the package raises from inside a query (`PoolerIncompatibleError`, `TransactionClientMisuseError` for a
-query after the work) reaches you as the `cause` of drizzle's `DrizzleQueryError` when the query went through `tx`
-(drizzle wraps whatever its query threw), and directly when it went through the raw `client`. Look for it in the
-`cause` chain, as `causeOf` in the pooler example above does.
+query through a `tx` whose work has ended) reaches the caller of `transactionKeepingFailure`, `withAdvisoryLock`,
+`withTenant` and a nested (savepoint) call as itself, so `instanceof` works, also when the query went through `tx`.
+drizzle wraps whatever its query threw in its `DrizzleQueryError`; the package takes its own error out of that
+wrapper and keeps drizzle's one as `error.queryError` (`query` is the statement, `params` its parameters). The
+property is not enumerable: its `cause` is the error itself. Only the package's own errors are unwrapped: a server
+error through `tx` stays drizzle's `DrizzleQueryError` with the server error in `cause`, and your own wrapper (or a
+`wrapFailure` result) is thrown as it is. A query through `tx` called outside these functions (a promise that
+outlived the work) still rejects with drizzle's error, the package's one in its `cause`.
 
 | Class | When | Fields | Retried |
 |---|---|---|---|
@@ -598,11 +588,11 @@ query after the work) reaches you as the `cause` of drizzle's `DrizzleQueryError
 | `TransactionLeftOpenError` | `withSessionAdvisoryLock` work left a transaction open or aborted | `lock`, `cause` | no |
 | `AdvisoryLockTimeoutError` | lock not acquired within `timeoutMs`; the work did not run | `key`, `timeoutMs`, `code = '55P03'` | with `retry.on: ['lock-timeout']` |
 | `NestedTransactionError` | a call inside a transaction on the same pool | — | no |
-| `TransactionClientMisuseError` | `release()`/`end()` in the work, or a query after the work ended | `misuse` (`CLIENT_MISUSE`) | no |
+| `TransactionClientMisuseError` | `release()`/`end()` in the work, or a query after the work ended | `misuse` (`CLIENT_MISUSE`), `queryError` | no |
 | `ManualTransactionControlError` | the work sent `COMMIT`/`ROLLBACK` itself (detected by warning 25P01) | `cause` | never |
 | `TransactionRetryAbortedError` | `signal` aborted during the pause between retries | `reason`, `cause` (last failure) | — |
 | `TransactionCallbackError` | `retry.when` or `wrapFailure` threw | `callback`, `callbackError`, `cause` | no |
-| `PoolerIncompatibleError` | session-level statement or setting under `transactionPooler` | `problems` | no |
+| `PoolerIncompatibleError` | session-level statement or setting under `transactionPooler` | `problems`, `queryError` | no |
 | `SessionStateLeakError` | server session state changed during the transaction | `changes`, `committed`, `verified`, `probeError` | never |
 | `Error` / `RangeError` | invalid arguments or options, database not over a pool | — | — |
 

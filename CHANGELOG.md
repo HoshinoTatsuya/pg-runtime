@@ -7,7 +7,28 @@ a **patch** bump never does. Every breaking release has a "Migration" subsection
 
 ## [0.11.0] - 2026-12-07
 
-No change in the package's code or API.
+### Changed
+
+- **(breaking)** An error the package raises from inside a query (`PoolerIncompatibleError`,
+  `TransactionClientMisuseError` for a query through a `tx` whose work has ended) now reaches the caller of
+  `transactionKeepingFailure`, `withAdvisoryLock`, `withTenant` and a nested (savepoint) call as itself, also when the
+  query went through `tx`. It used to arrive as the `cause` of drizzle's `DrizzleQueryError` (drizzle wraps whatever
+  its query threw), so `error instanceof PoolerIncompatibleError`, as the README's pooler example wrote it, was false.
+  drizzle's error is kept as the new non-enumerable `queryError` field (`query`, `params`; its `cause` is the error
+  itself). `wrapFailure`, `retry.when` and the observer see the unwrapped error too. Only the package's own query
+  refusals are unwrapped: a server error through `tx`, a `DrizzleQueryError` around any other error and the
+  caller's own wrappers are thrown as before. The same on drizzle-orm 0.45 and 1.0; specs on a real database on
+  both lines (`src/query-hook-errors.db.spec.ts`).
+
+### Migration
+
+- Code that checked `error.cause instanceof PoolerIncompatibleError` (or `TransactionClientMisuseError`) on what
+  these functions threw must check `error instanceof PoolerIncompatibleError`. A walk of the `cause` chain that
+  starts at the error itself needs no change. The statement text that used to be in drizzle's message is in
+  `error.queryError?.query`.
+- A query through `tx` after the work ended, called outside the package's functions (a promise that outlived the
+  work), still rejects with drizzle's `DrizzleQueryError`, the package's error in its `cause`: there is no call of
+  the package around it to unwrap it.
 
 ### Added
 
@@ -21,11 +42,9 @@ No change in the package's code or API.
 
 ### Fixed (documentation)
 
-- The pooler example in the README checked `error instanceof PoolerIncompatibleError`, which is false whenever the
-  refused statement went through `tx`: drizzle wraps whatever its query threw in its `DrizzleQueryError`, so the
-  package's error is the `cause`. The example now looks through the `cause` chain (`causeOf`), the Errors section
-  says which errors arrive wrapped (`PoolerIncompatibleError`, `TransactionClientMisuseError` for a query after
-  the work), and a spec on a real database checks both on each drizzle-orm line.
+- The pooler example in the README (`error instanceof PoolerIncompatibleError`) now holds when the refused
+  statement went through `tx` (see Changed); a spec runs it on a real database on each drizzle-orm line, and the
+  Errors section lists `queryError` and says which errors are unwrapped and which are not.
 - README: "Reproduce it yourself" link, and the diagnostic query for a leaked session setting behind a pooler
   (`current_setting(…)` with `now() = statement_timestamp()`).
 

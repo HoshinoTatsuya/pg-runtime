@@ -15,6 +15,7 @@ import { drizzleTransaction } from './drizzle-transaction';
 import { guardedClient } from './guarded-client';
 import { ManualTransactionControlError } from './manual-transaction-control.error';
 import { notifyObserver } from './notify-observer';
+import { ownQueryError } from './own-query-error';
 import { queryWithCeiling } from './query-with-ceiling';
 import { removeWorkListeners } from './remove-work-listeners';
 import { sessionLeak } from './session-leak';
@@ -227,7 +228,11 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
       throw ending;
     }
     return result;
-  } catch (error) {
+  } catch (caught) {
+    // A refusal of the package's query hook sent through `tx` arrives wrapped in drizzle's
+    // DrizzleQueryError: from here on (ROLLBACK classification, retry, wrapFailure, the caller) it is
+    // the package's own error, drizzle's one stays in its `queryError`.
+    const error = ownQueryError(caught);
     let thrown: unknown = error;
     if (failure.stage === TRANSACTION_STAGE.begin) {
       // The transaction did not start: there is nothing to send ROLLBACK to. BEGIN almost never

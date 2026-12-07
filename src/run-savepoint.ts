@@ -5,6 +5,7 @@ import { OUTER_ONLY_OPTIONS } from './constants/outer-only-options.constant';
 import { TRANSACTION_STAGE } from './constants/transaction-stage.constant';
 import { drizzleTransaction } from './drizzle-transaction';
 import { guardedClient } from './guarded-client';
+import { ownQueryError } from './own-query-error';
 import { removeWorkListeners } from './remove-work-listeners';
 import { TransactionCallbackError } from './transaction-callback.error';
 import { TRANSACTION_CONTEXT } from './transaction-context';
@@ -80,7 +81,9 @@ export async function runSavepoint<T, Tx>(
     }
     await frame.transaction.execute(sql.raw(`release savepoint ${name}`));
     return result;
-  } catch (error) {
+  } catch (caught) {
+    // As in `runAttempt`: the package's query refusal, not drizzle's wrapper around it.
+    const error = ownQueryError(caught);
     if (options.wrapFailure === undefined) {
       throw error;
     }

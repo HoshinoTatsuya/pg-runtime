@@ -4,6 +4,7 @@ import { CLIENT_MISUSE } from './constants/client-misuse.constant';
 import { WORK_LISTENER_CLEANUPS } from './constants/work-listener-cleanups.constant';
 import { PoolerIncompatibleError } from './pooler-incompatible.error';
 import { poolerViolations } from './pooler-violations';
+import { queryHookError } from './query-hook-error';
 import { TransactionClientMisuseError } from './transaction-client-misuse.error';
 
 /**
@@ -14,7 +15,8 @@ import { TransactionClientMisuseError } from './transaction-client-misuse.error'
  * after the work ends, including through a reference to `query` taken in advance: the end
  * is checked at call time, not only when the property is read. Behind a pooler in
  * transaction mode, a query with session state is a `PoolerIncompatibleError`
- * before it is sent.
+ * before it is sent. Both query refusals are marked (`queryHookError`): sent through `tx`, they arrive
+ * wrapped in drizzle's `DrizzleQueryError`, and the entry points unwrap them (`ownQueryError`).
  *
  * Listeners: the work removes (`off`, `removeListener`, `removeAllListeners`)
  * only the ones it attached through this same connection. The package's `'error'`
@@ -55,7 +57,7 @@ export function guardedClient(
       }
       if (property === 'query' && transactionEnded()) {
         return (): never => {
-          throw new TransactionClientMisuseError(CLIENT_MISUSE.afterEnd);
+          throw queryHookError(new TransactionClientMisuseError(CLIENT_MISUSE.afterEnd));
         };
       }
       if (
@@ -108,12 +110,12 @@ export function guardedClient(
       }
       return (...args: unknown[]): unknown => {
         if (transactionEnded()) {
-          throw new TransactionClientMisuseError(CLIENT_MISUSE.afterEnd);
+          throw queryHookError(new TransactionClientMisuseError(CLIENT_MISUSE.afterEnd));
         }
         if (transactionPooler) {
           const problems = poolerViolations(args[0], args[1]);
           if (problems.length > 0) {
-            throw new PoolerIncompatibleError(problems);
+            throw queryHookError(new PoolerIncompatibleError(problems));
           }
         }
         return method(...args);

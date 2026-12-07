@@ -1,3 +1,5 @@
+import type { DrizzleQueryError } from 'drizzle-orm';
+
 import { CLIENT_MISUSE } from './constants/client-misuse.constant';
 import type { ClientMisuse } from './types/client-misuse.type';
 
@@ -14,9 +16,15 @@ const MESSAGE: Record<ClientMisuse, string> = {
  * The work handled the transaction's connection in a way that would give it to a foreign
  * caller. Thrown BEFORE touching the pool and the database: the connection stays
  * with the transaction.
+ *
+ * A query after the end sent through `tx` inside a call of the package's functions still reaches
+ * their caller as this error; drizzle's `DrizzleQueryError` that wrapped it is in `queryError`, a
+ * non-enumerable property (its `cause` is this error).
  */
 export class TransactionClientMisuseError extends Error {
   public override readonly name = 'TransactionClientMisuseError';
+  /** drizzle's `DrizzleQueryError` around this error, when the query went through `tx`. */
+  declare public readonly queryError?: DrizzleQueryError;
 
   public constructor(public readonly misuse: ClientMisuse) {
     super(MESSAGE[misuse]);

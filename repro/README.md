@@ -62,8 +62,9 @@ Notes:
   `own_tx = true` means the statement runs in its own transaction, so a non-empty `v` is session state left on the
   server connection (look for `SET` without `LOCAL`); `own_tx = false` means you are inside a transaction somebody did
   not close. After `withTenant` the neighbour sees `''`, not NULL: `set_config(…, true)` leaves the parameter
-  declared with an empty value, which is why RLS policies should use `NULLIF(…, '')`. The refused `SET` reaches the
-  caller as the `cause` of drizzle's `DrizzleQueryError`, because it went through `tx`.
+  declared with an empty value, which is why RLS policies should use `NULLIF(…, '')`. The refused `SET` went through `tx`,
+  so drizzle wrapped it in its `DrizzleQueryError`; the caller still gets `PoolerIncompatibleError` itself, with
+  drizzle's error in `queryError`.
 
 ## Expected output
 
@@ -174,7 +175,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-9406
   BEFORE instance A: db.transaction with SET app.tenant_id = 'tenant-a'; then instance B runs the diagnostic query
          -> B sees v = 'tenant-a', own_tx = true -> session state left on the server connection by A   [as expected]
   AFTER  the same work in transactionKeepingFailure(..., { transactionPooler: true })
-         -> rejected before sending: DrizzleQueryError (cause: PoolerIncompatibleError: incompatible with a pooler in transaction mode: SET without LOCAL stays on the server connection); problems: ["SET without LOCAL stays on the server connection"]; B sees v = NULL, own_tx = true   [as expected]
+         -> rejected before sending: PoolerIncompatibleError: incompatible with a pooler in transaction mode: SET without LOCAL stays on the server connection; problems: ["SET without LOCAL stays on the server connection"]; queryError.query: "SET app.tenant_id = 'tenant-a'"; B sees v = NULL, own_tx = true   [as expected]
   AFTER  withTenant(tx, 'tenant-a') instead (set_config(..., true): this transaction only)
          -> inside the transaction v = 'tenant-a'; B sees v = '', own_tx = true   [as expected]
   OK
@@ -184,7 +185,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-9406
   BEFORE instance A: db.transaction with SET app.tenant_id = 'tenant-a'; then instance B runs the diagnostic query
          -> B sees v = 'tenant-a', own_tx = true -> session state left on the server connection by A   [as expected]
   AFTER  the same work in transactionKeepingFailure(..., { transactionPooler: true })
-         -> rejected before sending: DrizzleQueryError (cause: PoolerIncompatibleError: incompatible with a pooler in transaction mode: SET without LOCAL stays on the server connection); problems: ["SET without LOCAL stays on the server connection"]; B sees v = NULL, own_tx = true   [as expected]
+         -> rejected before sending: PoolerIncompatibleError: incompatible with a pooler in transaction mode: SET without LOCAL stays on the server connection; problems: ["SET without LOCAL stays on the server connection"]; queryError.query: "SET app.tenant_id = 'tenant-a'"; B sees v = NULL, own_tx = true   [as expected]
   AFTER  withTenant(tx, 'tenant-a') instead (set_config(..., true): this transaction only)
          -> inside the transaction v = 'tenant-a'; B sees v = '', own_tx = true   [as expected]
   OK
