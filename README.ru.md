@@ -37,9 +37,10 @@ export const transfer = (from: number, to: number, amount: number) =>
 
 | Вместо pg-runtime | Что у него лучше | Что остаётся на вас |
 |---|---|---|
-| собственный `db.transaction` drizzle | нет лишней зависимости; работает с любым драйвером drizzle, а не только с node-postgres; drizzle-orm 1.0 исправил четыре из семи путей отказа ниже | 0.45: все семь путей отказа ниже; 1.0: COMMIT, на который сервер ответил ROLLBACK, завершается успехом (это issue drizzle, #6572); COMMIT, ответ на который потерян, выглядит обычной ошибкой (так у любого клиента, который только ждёт ответа на COMMIT); вложенный вызов на том же пуле ждёт второе соединение (ошибка использования, о которой drizzle не сообщает, #1687) |
+| собственный `db.transaction` drizzle на node-postgres | нет лишней зависимости; drizzle-orm 1.0 исправил четыре из семи путей отказа ниже | 0.45: все семь путей отказа ниже; 1.0: COMMIT, на который сервер ответил ROLLBACK, завершается успехом (это issue drizzle, #6572); COMMIT, ответ на который потерян, выглядит обычной ошибкой (так у любого клиента, который только ждёт ответа на COMMIT); вложенный вызов на том же пуле ждёт второе соединение (ошибка использования, о которой drizzle не сообщает, #1687) |
 | ручной `pool.connect()` + `BEGIN` / `COMMIT` / `ROLLBACK`, как в [документации node-postgres](https://node-postgres.com/features/transactions) | нет зависимости, каждая строка в вашем коде | этот пример вызывает `client.release()` без аргумента даже после отказа ROLLBACK (истинный аргумент [уничтожает клиента](https://node-postgres.com/apis/pool); без аргумента pg-pool выбрасывает клиента, только если тот уже знает, что сокет закрыт), не вешает слушателя `'error'` на выданного клиента и не смотрит, что ответил COMMIT; вы получаете сырой `PoolClient`, а не `tx` drizzle |
-| транзакции драйвера, отличного от node-postgres (postgres.js, Neon serverless, PGlite) | там это единственный вариант | всё, что описано в этом README: пакет работает только с `Pool` node-postgres и drizzle-orm 0.45 или 1.0 |
+| `drizzle-orm/postgres` — Postgres-драйвер, который входит в drizzle-orm 1.0 (с 1.0.0-rc.6) | первый-партийный; его `db.transaction` бросает ошибку, когда на COMMIT ответили ROLLBACK, а по умолчанию (`txGuard`) отказывает при любом обращении к пулу изнутри колбэка транзакции, включая обычный `db.select`, которого этот пакет не видит; соединение возвращается в `finally`. Проверено на 1.0.0-rc.6 скриптом против Postgres 17.11, а не набором тестов этого пакета | потерянный ответ на COMMIT — обычная ошибка (проверено: сервер ответил `COMMIT`, строка записана); нет сверки состояния сессии за пулером, `withTenant`, advisory-блокировок с таймаутом и повторов. Этот пакет такой драйвер **не поддерживает** |
+| транзакции другого клиента: postgres.js, Kysely (Neon serverless и PGlite не проверялись) | оба по умолчанию отклоняют COMMIT, на который ответили ROLLBACK: postgres.js 4 (`TRANSACTION_ROLLED_BACK`, с 4.0.0) и Kysely 0.29.8 / 0.28.19 (`AbortedTransactionError`; ещё и выбрасывает клиента, у которого упал ROLLBACK); postgres.js 3 отклоняет `sql.begin`, если внутри упал любой запрос, даже перехваченный (прочитано в опубликованных исходниках) | потерянный ответ на COMMIT и там обычная ошибка; этот пакет работает только с `Pool` node-postgres под drizzle-orm 0.45 или 1.0 |
 
 ### Почему не `db.transaction`?
 
@@ -59,7 +60,10 @@ export const transfer = (from: number, to: number, amount: number) =>
 | ответ на COMMIT потерян (соединение оборвалось или на медленном COMMIT сработал `query_timeout`) | обычный отказ | так же | это не дефект drizzle: так сообщает любой клиент, который только ждёт ответа на COMMIT | `CommitOutcomeUnknownError`: «могло зафиксироваться», не повторяется ([если ответ на COMMIT потерян](#если-ответ-на-commit-потерян)) |
 | вложенный `db.transaction` на том же пуле | ждёт второе соединение: при `max` параллельных вызовах пул встаёт навсегда | так же | issue [#1687](https://github.com/drizzle-team/drizzle-orm/issues/1687): команда drizzle закрыла его 2026-09-24 как взаимную блокировку на уровне пула драйвера («Nothing can be done about it on drizzle side») | `NestedTransactionError` или, по запросу, точка сохранения |
 
-С drizzle-orm 1.0 пакет по-прежнему нужен для трёх последних строк и для всего, что ниже.
+На drizzle-orm 1.0 поверх node-postgres остаются три последние строки. В drizzle 1.0 есть и собственный драйвер
+`drizzle-orm/postgres` (строка выше): там COMMIT с ответом ROLLBACK — ошибка, а обращение к пулу изнутри транзакции
+запрещено, так что из этих строк остаётся только потерянный ответ на COMMIT, а этот пакет такой драйвер не
+поддерживает.
 
 **Проверьте сами.** [`repro/`](repro/README.md) запускает `db.transaction` из drizzle и `transactionKeepingFailure`
 рядом, на drizzle-orm 0.45.4 и 1.0.0-rc.6, против настоящих Postgres 17 и PgBouncer: отказ BEGIN, ROLLBACK в ответ
@@ -103,20 +107,24 @@ export const transfer = (from: number, to: number, amount: number) =>
 pnpm add -D @types/pg
 ```
 
-Peer-зависимости: `drizzle-orm >=0.45.2 <0.46 || >=1.0.0-rc.6 <2`, `pg ^8.18.0`, необязательно
+Peer-зависимости: `drizzle-orm >=0.45.2 <0.46 || >=1.0.0-rc.6 <1.0.0-rc.7`, `pg ^8.18.0`, необязательно
 `@types/pg >=8.15.0`. Node.js ≥ 24. Пакет — CommonJS с раздельными декларациями для `import` (`.d.mts`) и `require`
 (`.d.ts`): работает из CommonJS и ESM (`node16`, `nodenext`, `bundler`).
 
-| | drizzle-orm 0.45 (`>=0.45.2 <0.46`) | drizzle-orm 1.0 (`>=1.0.0-rc.6 <2`) |
+| | drizzle-orm 0.45 (`>=0.45.2 <0.46`) | drizzle-orm 1.0 (`>=1.0.0-rc.6 <1.0.0-rc.7`) |
 |---|---|---|
 | создание базы | `drizzle({ client: pool })` или `drizzle(pool)` | только `drizzle({ client: pool })`: `drizzle(pool)` принимает пул за объект настроек и создаёт новый пул с настройками по умолчанию (проверено тестом) |
 | реляционные запросы в `tx` (`tx.query.*`) | из `schema` (`relations(...)`) | из `relations` (`defineRelations(...)`) |
 | `casing` | опция базы, `tx` её наследует | задаётся там, где объявлены таблицы (`pgTableCreator(…, 'snake_case')`), а не у базы; `tx` использует диалект базы |
 | формат модулей drizzle-orm | CommonJS и ESM | только ESM: этот CommonJS-пакет загружает его через `require` ES-модуля (Node.js ≥ 22.12, то есть любой Node.js, который поддерживает пакет); тестовая сборка jest (CommonJS) должна преобразовывать файлы drizzle-orm, как это делает [`jest.drizzle-1.config.js`](jest.drizzle-1.config.js) |
-| чего всё ещё нет у `db.transaction` | семи строк таблицы выше | трёх последних строк |
+| чего всё ещё нет у `db.transaction` | семи строк таблицы выше | поверх node-postgres — трёх последних строк; собственный драйвер drizzle `drizzle-orm/postgres` закрывает две из них (здесь не поддерживается) |
 | проверено | полный набор, проверка типов | полный набор (второй прогон), проверка типов |
 
-API самого пакета на обеих линиях одинаковый.
+API самого пакета на обеих линиях одинаковый. Диапазон для 1.0 допускает только тот релиз-кандидат, на котором
+идёт набор тестов: пакет собирает транзакцию drizzle из его внутренностей (`db._.session` и конструкторы
+`NodePgSession` / `NodePgTransaction`, как это делает `db.transaction`), а они уже менялись между релиз-кандидатами.
+Релиз drizzle, который их поменяет, сломает пакет, пока тот не догонит; диапазон сдвигается только после прогона
+набора на новой версии (`src/peer-range.spec.ts` держит диапазон равным проверенным версиям).
 
 ## Быстрый старт
 
@@ -184,8 +192,13 @@ COMMIT отправлен, а ответа нет: соединение обор
 [`pg_xact_status()`](https://www.postgresql.org/docs/17/functions-info.html) с другого соединения (`committed`,
 `aborted`, `in progress`; подготовленные транзакции видны как `in progress`, а для слишком старого номера сервер
 вернёт NULL). `pg_current_xact_id()` выдаёт транзакции номер, если его ещё нет, поэтому вызывайте его только там,
-где ответ важен. Набор тестов гоняет этот пример на COMMIT медленнее `query_timeout`: один раз транзакция
-фиксируется, другой раз COMMIT отвергнут ([`src/examples.db.spec.ts`](src/examples.db.spec.ts)):
+где ответ важен. Номер имеет смысл только на том же кластере и той же линии истории: чаще всего ответ теряется при
+рестарте или failover, а после failover на асинхронную реплику транзакции может уже не быть; номер, до которого
+новый primary ещё не дошёл, — ошибка («transaction ID … is in the future»), а когда дойдёт, `pg_xact_status()`
+ответит про другую транзакцию. Где failover возможен, проверяйте сами данные (бизнес-ключ), прежде чем верить ответу;
+пример превращает упавший запрос статуса в `unknown`. Набор тестов гоняет его на COMMIT медленнее `query_timeout`
+(один раз транзакция фиксируется, другой раз COMMIT отвергнут), на номере впереди сервера и на недоступном сервере
+([`src/examples.db.spec.ts`](src/examples.db.spec.ts)):
 
 <!-- example: examples/commit-outcome.ts -->
 ```ts
@@ -196,7 +209,10 @@ import { type createDb, orders } from './quick-start';
 
 type Handle = ReturnType<typeof createDb>;
 
-/** What Postgres remembers about a transaction: `pg_xact_status()`, or `unknown` once the id is too old. */
+/**
+ * What Postgres remembers about a transaction: `pg_xact_status()`, or `unknown` when it cannot say
+ * (the id is too old, or the lookup itself failed).
+ */
 export type OrderOutcome =
   | { status: 'committed'; id?: number }
   | { status: 'aborted' | 'in progress' | 'unknown' };
@@ -223,19 +239,39 @@ export async function placeOrderFindingOutcome(
     if (!(error instanceof CommitOutcomeUnknownError) || xid === undefined) {
       throw error;
     }
-    // Asked on any connection of the pool: the one COMMIT went out on may be gone.
+    return { status: await transactionStatus(pool, xid) };
+  }
+}
+
+/**
+ * `pg_xact_status()` of a transaction id taken with `pg_current_xact_id()`, asked on any connection of
+ * the pool (the one COMMIT went out on may be gone). The id means something only on the same cluster
+ * and timeline: after a failover to an asynchronous standby the transaction may be gone, an id the new
+ * primary has not reached yet is an error ("transaction ID … is in the future"), and once it has, the
+ * answer is about another transaction. Where a failover is possible, check the data itself (a business
+ * key) before trusting `committed` or `aborted`. A failed lookup is `unknown`, never a guess.
+ */
+export async function transactionStatus(
+  pool: Handle['pool'],
+  xid: string,
+): Promise<'committed' | 'aborted' | 'in progress' | 'unknown'> {
+  let status: string | null | undefined;
+  try {
     const { rows } = await pool.query<{ status: string | null }>(
       'SELECT pg_xact_status($1::xid8) AS status',
       [xid],
     );
-    const status = rows[0]?.status;
-    // committed: do not write it again; aborted: nothing stored, safe to retry;
-    // in progress: COMMIT is still running (or the transaction is prepared), ask again later.
-    if (status === 'committed' || status === 'aborted' || status === 'in progress') {
-      return { status };
-    }
-    return { status: 'unknown' };
+    status = rows[0]?.status;
+  } catch {
+    // The server is down or being replaced, or the id is ahead of it (a failover): the outcome is unknown.
+    return 'unknown';
   }
+  // committed: do not write it again; aborted: nothing stored, safe to retry;
+  // in progress: COMMIT is still running (or the transaction is prepared), ask again later.
+  if (status === 'committed' || status === 'aborted' || status === 'in progress') {
+    return status;
+  }
+  return 'unknown';
 }
 ```
 
@@ -536,8 +572,13 @@ DEFAULT; RESET ALL; UNLISTEN *; pg_advisory_unlock_all(); DISCARD TEMP; DISCARD 
 За PgBouncer или Odyssey в **transaction mode** серверное соединение после каждой транзакции достаётся другому
 клиенту, и сессионное состояние, которого пулер не отслеживает, получает он. PgBouncer восстанавливает только
 отслеживаемые параметры (`application_name`, `client_encoding`, `DateStyle`, `TimeZone`, `search_path` на Postgres
-18 и ещё несколько, плюс `track_extra_parameters`); собственные `app.*`, `statement_timeout`, `work_mem` и прочее
-остаются на серверном соединении. `server_reset_query_always = 1` заставляет PgBouncer выполнять `DISCARD ALL`
+18 и ещё несколько, плюс значения `track_extra_parameters`, переданные при подключении); собственные `app.*`,
+`statement_timeout`, `work_mem` и прочее остаются на серверном соединении. Внести параметр в `track_extra_parameters`
+для `SET` не помогает: PgBouncer тогда восстанавливает значение, которое клиент передал при подключении (в startup
+packet или `options`), но о `SET` после подключения узнаёт только для параметров, о которых сервер сообщает клиенту
+(ParameterStatus), а собственные `app.*`, `statement_timeout` и `work_mem` к ним не относятся, так что такой `SET` всё
+равно утекает ([документация PgBouncer](https://www.pgbouncer.org/config.html#track_extra_parameters)).
+`server_reset_query_always = 1` заставляет PgBouncer выполнять `DISCARD ALL`
 после каждой транзакции: утечка превращается в потерю состояния у всех клиентов ценой ещё одного оператора на
 транзакцию. `transactionPooler: true` держит два рубежа:
 
@@ -667,7 +708,7 @@ drizzle оборачивает всё, что бросил его запрос, 
 
 | Класс | Когда | Поля | Повтор |
 |---|---|---|---|
-| `CommitRolledBackError` | сервер ответил на COMMIT ROLLBACK (работа проглотила отказ запроса) | — | нет |
+| `CommitRolledBackError` | сервер ответил на COMMIT ROLLBACK (работа проглотила отказ запроса) | `cause`: ошибка сервера, прервавшая транзакцию (последняя, кроме `25P02`, среди запросов через `tx` или соединение работы), если пакет её видел | нет |
 | `CommitOutcomeUnknownError` | COMMIT отправлен, ответа нет (соединение оборвалось или сработал `query_timeout`): **могло зафиксироваться** ([подробно](#если-ответ-на-commit-потерян)) | `cause`, `detail` (почему пакет не смог определить исход, если знает) | никогда |
 | `TransactionConnectionLostError` | сервер разорвал сессию во время транзакции (бросается, когда работа вернётся) | `stage`, `cause`, `workError` | только обрыв до начала работы, с `retry.on: ['connection-before-work']` |
 | `AdvisoryLockLostError` | разрыв сессии во время работы `withSessionAdvisoryLock` | `lock`, `stage`, `cause`, `workError` | нет |
@@ -728,6 +769,14 @@ drizzle оборачивает всё, что бросил его запрос, 
   сессию через 300 мс, через 2000 мс вызов всё ещё ждал, одно соединение выдано. Ограничивайте ожидание в работе
   сами: таймауты транзакции могут закрыть сессию на сервере, но не заставят работу вернуться.
 - Odyssey не проверялся (нет официального образа); PgBouncer 1.26.1 — проверен.
+- **Пакет зависит от внутренностей drizzle.** Транзакция собирается из внутренней сессии drizzle (`db._.session`) и
+  конструкторов `NodePgSession` / `NodePgTransaction`, как это делает `db.transaction`; релиз drizzle, который их
+  поменяет, сломает пакет, пока тот не догонит. Диапазон peer-зависимостей допускает только проверенные версии
+  drizzle ([Требования](#требования)).
+- **Только node-postgres.** Собственный драйвер drizzle-orm 1.0 `drizzle-orm/postgres`, postgres.js, Neon serverless
+  и PGlite не поддерживаются.
+- **Пакет новый.** Первый релиз — 2026-11-21, мейнтейнер один, API до 1.0 и ещё меняется (см. CHANGELOG):
+  фиксируйте версию.
 
 ## Стоимость
 
@@ -756,18 +805,19 @@ drizzle оборачивает всё, что бросил его запрос, 
 
 Условия: ноутбук Apple M4 (macOS, Docker 29.9.3 в Docker Desktop), Node.js 24.22.1, Postgres 17.11 в Docker напрямую:
 **без PgBouncer, в том числе для строк `transactionPooler`** — они меряют работу самого пакета (фильтр текста, снимки
-состояния), а не пулер. pg-runtime 0.12.0 с pg 8.23.1 и ветками drizzle-orm из `repro/` (`BENCH_LINE`), пул 10, один
+состояния), а не пулер. pg-runtime 0.12.0 (0.13.0, который вешает по обработчику отказа на каждый запрос работы, разницы
+с ним не показал, см. ниже) с pg 8.23.1 и ветками drizzle-orm из `repro/` (`BENCH_LINE`), пул 10, один
 INSERT на транзакцию. Каждый раунд меряет каждый вариант 30 с после 2 с прогрева на очищенной таблице, в порядке,
 перемешанном для каждого раунда и числа вызывающих (seed напечатан); каждый раунд — отдельный процесс, ветки шли по
 очереди. Строки `resetSession` идут на пуле, обработчик connect которого задаёт `search_path`, `TimeZone` и
 `application_name`.
 
-Худший и лучший раунд одной ячейки различаются на 17% в медиане и до 30% в худшем случае, поэтому таблицу стоит читать
-как диапазоны:
+Лучший раунд одной ячейки выше худшего в медиане на 19% и максимум на 40% (1.0.0-rc.6, три таймаута, один
+вызывающий: 1 167–1 634), поэтому таблицу стоит читать как диапазоны:
 
 - Обёртка — в пределах 5% от `db.transaction` в обе стороны на обеих ветках, раунды перекрываются. Её цену этот замер
   не показывает.
-- Один фильтр текста пулера: в пределах 2% на 0.45.4, на 5–11% ниже на 1.0.0-rc.6, раунды перекрываются. Если он что-то
+- Один фильтр текста пулера: в пределах примерно 2% на 0.45.4 (−2,3% при одном вызывающем), на 5–11% ниже на 1.0.0-rc.6, раунды перекрываются. Если он что-то
   и стоит, то меньше примерно десятой доли транзакции из одного INSERT.
 - Три таймаута и `resetSession` добавляют по одному запросу на транзакцию и оставили 71–79% пропускной способности.
   Транзакция с большей работой платит тот же один запрос, то есть меньшую долю; это не измерялось.
@@ -775,6 +825,11 @@ INSERT на транзакцию. Каждый раунд меряет кажд�
   осталась четверть пропускной способности при одном вызывающем (24–25%) и около трети при 10 или 50 (34–36%). Если
   это слишком дорого, `sessionStateCheck: false` оставляет один фильтр текста.
 - Выше `max` пула транзакции ждут соединения.
+
+0.13.0 против 0.12.0 на drizzle-orm 0.45.4, 2026-12-08, по три чередующихся раунда с ячейками по 10 с
+([`bench/results/2026-12-08/`](bench/results/2026-12-08/)): медиана обёртки сдвинулась на +0,5…+2,1%, остальных
+вариантов — на −3,7…+7,9%, а базовая строка, где кода пакета нет, между двумя наборами раундов сдвинулась на
+−1,6…+3,3%. Разницы этот замер не видит. (Машина в тот день была быстрее; сравнивать стоит внутри набора.)
 
 Чего не покажет простаивающая база на ноутбуке:
 
@@ -798,7 +853,7 @@ INSERT на транзакцию. Каждый раунд меряет кажд�
 - Node.js ≥ 24.
 - Postgres 15, 16, 17, 18 (полный набор идёт на каждой, с PgBouncer 1.26.1 перед ней). PostgreSQL 19 (вышел
   2026-11-19) пока не проверялся.
-- drizzle-orm `>=0.45.2 <0.46` и `>=1.0.0-rc.6 <2` (полный набор и проверка типов идут на 0.45.2 и 1.0.0-rc.6;
+- drizzle-orm `>=0.45.2 <0.46` и `>=1.0.0-rc.6 <1.0.0-rc.7` (полный набор и проверка типов идут на 0.45.2 и 1.0.0-rc.6;
   различия — в разделе [Требования](#требования)), pg `^8.18.0`, TypeScript 5.9 – 7 (матрица потребителей:
   `commonjs`, `node16`, `nodenext`, `bundler` + ESM, `nodenext` + ESM, последние drizzle-orm/pg, TypeScript 7; с
   ts-jest 29; ставит drizzle-orm 0.45 и 1.0.0-rc.6, потребители CommonJS и ESM на каждой).

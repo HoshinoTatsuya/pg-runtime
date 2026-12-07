@@ -37,9 +37,10 @@ export const transfer = (from: number, to: number, amount: number) =>
 
 | Instead of pg-runtime | What it does better | What it leaves to you |
 |---|---|---|
-| drizzle's own `db.transaction` | no extra dependency; works with every drizzle driver, not only node-postgres; drizzle-orm 1.0 fixed four of the seven failure paths below | 0.45: all seven failure paths below; 1.0: a COMMIT answered with ROLLBACK resolves as success (a drizzle issue, #6572); a COMMIT whose answer was lost is an ordinary error (true of any client that only waits for COMMIT's answer); a nested call on the same pool waits for a second connection (a usage mistake that drizzle does not report, #1687) |
+| drizzle's own `db.transaction` on node-postgres | no extra dependency; drizzle-orm 1.0 fixed four of the seven failure paths below | 0.45: all seven failure paths below; 1.0: a COMMIT answered with ROLLBACK resolves as success (a drizzle issue, #6572); a COMMIT whose answer was lost is an ordinary error (true of any client that only waits for COMMIT's answer); a nested call on the same pool waits for a second connection (a usage mistake that drizzle does not report, #1687) |
+| `drizzle-orm/postgres`, the Postgres driver that ships inside drizzle-orm 1.0 (from 1.0.0-rc.6) | first-party; its `db.transaction` throws when COMMIT is answered with ROLLBACK, and by default (`txGuard`) refuses any use of the pool inside the transaction callback, a plain `db.select` included, which this package cannot see; the connection is released in `finally`. Checked on 1.0.0-rc.6 with a script against Postgres 17.11, not with this package's suite | a lost COMMIT answer is an ordinary error (checked: the server answered `COMMIT`, the row was stored); no session-state guard behind a transaction pooler, no `withTenant`, no advisory locks with a timeout, no retries. This package does **not** support that driver |
 | hand-written `pool.connect()` + `BEGIN` / `COMMIT` / `ROLLBACK`, as in the [node-postgres docs](https://node-postgres.com/features/transactions) | no dependency, every line in your code | that example calls `client.release()` without an argument even after ROLLBACK failed (a truthy argument [destroys the client](https://node-postgres.com/apis/pool); without one pg-pool drops the client only if it already knows its socket is gone), attaches no `'error'` listener to the checked-out client and does not look at what COMMIT answered; you get a raw `PoolClient`, not a drizzle `tx` |
-| the transaction API of a driver other than node-postgres (postgres.js, Neon serverless, PGlite) | it is the only option there | everything in this README: this package works only with a node-postgres `Pool` and drizzle-orm 0.45 or 1.0 |
+| the transaction API of another client: postgres.js, Kysely (Neon serverless and PGlite not checked) | both reject a COMMIT answered with ROLLBACK by default: postgres.js 4 (`TRANSACTION_ROLLED_BACK`, since 4.0.0) and Kysely 0.29.8 / 0.28.19 (`AbortedTransactionError`, which also discards a client whose ROLLBACK failed); postgres.js 3 rejects `sql.begin` when any query in it failed, even a caught one (read in their published source) | a lost COMMIT answer is an ordinary error there too; this package works only with a node-postgres `Pool` under drizzle-orm 0.45 or 1.0 |
 
 ### Why not `db.transaction`?
 
@@ -59,7 +60,9 @@ devDependency here. The Upstream column is the state of the issues and pull requ
 | COMMIT's answer is lost (the connection breaks, or `query_timeout` fires on a slow COMMIT) | a plain failure | the same | not a drizzle defect: any client that only waits for COMMIT's answer reports it this way | `CommitOutcomeUnknownError`: "may be committed", never retried ([when COMMIT's answer is lost](#when-commits-answer-is-lost)) |
 | a nested `db.transaction` on the same pool | waits for a second connection: with `max` concurrent callers the pool deadlocks | the same | issue [#1687](https://github.com/drizzle-team/drizzle-orm/issues/1687), closed on 2026-09-24 by the drizzle team as a driver-level pool deadlock: "Nothing can be done about it on drizzle side" | `NestedTransactionError`, or a savepoint on request |
 
-Under drizzle-orm 1.0 the package is still needed for the last three rows and for everything below.
+On drizzle-orm 1.0 over node-postgres the last three rows remain. drizzle 1.0 also ships its own driver,
+`drizzle-orm/postgres` (row above): there a COMMIT answered with ROLLBACK is an error and pool use inside a
+transaction is refused, so of these rows only the lost COMMIT answer remains, and this package does not support it.
 
 **Reproduce it yourself.** [`repro/`](repro/README.md) runs drizzle's `db.transaction` and
 `transactionKeepingFailure` side by side on drizzle-orm 0.45.4 and 1.0.0-rc.6 against a real Postgres 17 and
@@ -102,20 +105,24 @@ Everything is tested against a real Postgres (15–18; 19 is not tested yet) and
 pnpm add -D @types/pg
 ```
 
-Peer dependencies: `drizzle-orm >=0.45.2 <0.46 || >=1.0.0-rc.6 <2`, `pg ^8.18.0`, and optionally
+Peer dependencies: `drizzle-orm >=0.45.2 <0.46 || >=1.0.0-rc.6 <1.0.0-rc.7`, `pg ^8.18.0`, and optionally
 `@types/pg >=8.15.0`. Node.js ≥ 24. The package is CommonJS with separate declarations for `import` (`.d.mts`) and
 `require` (`.d.ts`), so it works from CommonJS and ESM projects (`node16`, `nodenext`, `bundler`).
 
-| | drizzle-orm 0.45 (`>=0.45.2 <0.46`) | drizzle-orm 1.0 (`>=1.0.0-rc.6 <2`) |
+| | drizzle-orm 0.45 (`>=0.45.2 <0.46`) | drizzle-orm 1.0 (`>=1.0.0-rc.6 <1.0.0-rc.7`) |
 |---|---|---|
 | building the database | `drizzle({ client: pool })` or `drizzle(pool)` | `drizzle({ client: pool })` only: `drizzle(pool)` treats the pool as a config object and builds a new pool from default settings (tested) |
 | relational queries in `tx` (`tx.query.*`) | from `schema` (`relations(...)`) | from `relations` (`defineRelations(...)`) |
 | `casing` | a database option, inherited by `tx` | set where the tables are defined (`pgTableCreator(…, 'snake_case')`), not on the database; `tx` uses the database's dialect |
 | module format of drizzle-orm | CommonJS and ESM | ESM only: this CommonJS package loads it with `require` of an ES module (Node.js ≥ 22.12, so any Node.js this package supports); a jest (CommonJS) test setup must transform drizzle-orm's files, as [`jest.drizzle-1.config.js`](jest.drizzle-1.config.js) does |
-| what `db.transaction` still lacks | the seven rows of the table above | the last three rows |
+| what `db.transaction` still lacks | the seven rows of the table above | over node-postgres, the last three rows; drizzle's own `drizzle-orm/postgres` driver closes two of them (not supported here) |
 | tested | the full suite, typecheck | the full suite (a second run), typecheck |
 
-The package's own API is the same on both lines.
+The package's own API is the same on both lines. The 1.0 range admits only the release candidate the suite runs
+on: the package builds drizzle's transaction from drizzle's internals (`db._.session` and the `NodePgSession` /
+`NodePgTransaction` constructors, as `db.transaction` does), and those have changed between release candidates.
+A drizzle release that changes them breaks the package until it follows; the range moves only after the suite has
+run on the new version (`src/peer-range.spec.ts` holds the range to the tested versions).
 
 ## Quick start
 
@@ -184,8 +191,13 @@ The package does not find out the outcome for you. Postgres can: record the tran
 [`pg_xact_status()`](https://www.postgresql.org/docs/17/functions-info.html) about it on another connection
 (`committed`, `aborted`, `in progress`; prepared transactions show as `in progress`, and NULL once the id is too old
 for the server to remember). `pg_current_xact_id()` assigns an id if the transaction has none yet, so call it only
-where the answer matters. The test suite runs this example against a COMMIT slower than `query_timeout`, once
-committed and once refused at COMMIT ([`src/examples.db.spec.ts`](src/examples.db.spec.ts)):
+where the answer matters. The id means something only on the same cluster and timeline: the most common reason
+for a lost answer is a restart or a failover, and after a failover to an asynchronous standby the transaction may
+be gone; an id the new primary has not reached yet is an error ("transaction ID … is in the future"), and once it
+has, `pg_xact_status()` answers about another transaction. Where a failover is possible, check the data itself (a
+business key) before trusting the answer; the example turns a failed lookup into `unknown`. The test suite runs it
+against a COMMIT slower than `query_timeout` (once committed, once refused at COMMIT), an id ahead of the server and
+an unreachable server ([`src/examples.db.spec.ts`](src/examples.db.spec.ts)):
 
 <!-- example: examples/commit-outcome.ts -->
 ```ts
@@ -196,7 +208,10 @@ import { type createDb, orders } from './quick-start';
 
 type Handle = ReturnType<typeof createDb>;
 
-/** What Postgres remembers about a transaction: `pg_xact_status()`, or `unknown` once the id is too old. */
+/**
+ * What Postgres remembers about a transaction: `pg_xact_status()`, or `unknown` when it cannot say
+ * (the id is too old, or the lookup itself failed).
+ */
 export type OrderOutcome =
   | { status: 'committed'; id?: number }
   | { status: 'aborted' | 'in progress' | 'unknown' };
@@ -223,19 +238,39 @@ export async function placeOrderFindingOutcome(
     if (!(error instanceof CommitOutcomeUnknownError) || xid === undefined) {
       throw error;
     }
-    // Asked on any connection of the pool: the one COMMIT went out on may be gone.
+    return { status: await transactionStatus(pool, xid) };
+  }
+}
+
+/**
+ * `pg_xact_status()` of a transaction id taken with `pg_current_xact_id()`, asked on any connection of
+ * the pool (the one COMMIT went out on may be gone). The id means something only on the same cluster
+ * and timeline: after a failover to an asynchronous standby the transaction may be gone, an id the new
+ * primary has not reached yet is an error ("transaction ID … is in the future"), and once it has, the
+ * answer is about another transaction. Where a failover is possible, check the data itself (a business
+ * key) before trusting `committed` or `aborted`. A failed lookup is `unknown`, never a guess.
+ */
+export async function transactionStatus(
+  pool: Handle['pool'],
+  xid: string,
+): Promise<'committed' | 'aborted' | 'in progress' | 'unknown'> {
+  let status: string | null | undefined;
+  try {
     const { rows } = await pool.query<{ status: string | null }>(
       'SELECT pg_xact_status($1::xid8) AS status',
       [xid],
     );
-    const status = rows[0]?.status;
-    // committed: do not write it again; aborted: nothing stored, safe to retry;
-    // in progress: COMMIT is still running (or the transaction is prepared), ask again later.
-    if (status === 'committed' || status === 'aborted' || status === 'in progress') {
-      return { status };
-    }
-    return { status: 'unknown' };
+    status = rows[0]?.status;
+  } catch {
+    // The server is down or being replaced, or the id is ahead of it (a failover): the outcome is unknown.
+    return 'unknown';
   }
+  // committed: do not write it again; aborted: nothing stored, safe to retry;
+  // in progress: COMMIT is still running (or the transaction is prepared), ask again later.
+  if (status === 'committed' || status === 'aborted' || status === 'in progress') {
+    return status;
+  }
+  return 'unknown';
 }
 ```
 
@@ -539,8 +574,12 @@ kept. The snapshot is taken once per connection in the same message as BEGIN, so
 Behind PgBouncer or Odyssey in **transaction mode** a server connection goes to another client after every
 transaction, and session state the pooler does not track goes along. PgBouncer restores only the parameters it
 tracks (`application_name`, `client_encoding`, `DateStyle`, `TimeZone`, `search_path` on Postgres 18 and a few more,
-plus `track_extra_parameters`); custom `app.*` parameters, `statement_timeout`, `work_mem` and the rest stay on the
-server connection. `server_reset_query_always = 1` makes PgBouncer run `DISCARD ALL` after every transaction: the
+plus connect-time values of `track_extra_parameters`); custom `app.*` parameters, `statement_timeout`, `work_mem` and the rest stay on the
+server connection. Listing a parameter in `track_extra_parameters` does not fix that for `SET`: PgBouncer then
+restores the value a client passed at connect time (startup packet or `options`), but learns about a `SET` after
+connecting only for parameters the server reports to the client (ParameterStatus), and custom `app.*` parameters,
+`statement_timeout` and `work_mem` are not among them, so such a `SET` still leaks ([PgBouncer
+docs](https://www.pgbouncer.org/config.html#track_extra_parameters)). `server_reset_query_always = 1` makes PgBouncer run `DISCARD ALL` after every transaction: the
 leak becomes a loss of state for every client, at the price of one more statement per transaction. `transactionPooler: true` adds two lines of defence:
 
 1. **Before sending, by query text** — `PoolerIncompatibleError` (`problems: string[]`), the query never reaches
@@ -672,7 +711,7 @@ outlived the work) still rejects with drizzle's error, the package's one in its 
 
 | Class | When | Fields | Retried |
 |---|---|---|---|
-| `CommitRolledBackError` | the server answered COMMIT with ROLLBACK (the work swallowed a failed query) | — | no |
+| `CommitRolledBackError` | the server answered COMMIT with ROLLBACK (the work swallowed a failed query) | `cause`: the server error that aborted the transaction (the last one other than `25P02` among the queries sent through `tx` or the work's connection), when the package saw it | no |
 | `CommitOutcomeUnknownError` | COMMIT was sent and its answer did not arrive (the connection broke or `query_timeout` fired): **may be committed** ([details](#when-commits-answer-is-lost)) | `cause`, `detail` (why the package could not tell, when it knows) | never |
 | `TransactionConnectionLostError` | the server closed the session during the transaction (thrown once the work returns) | `stage`, `cause`, `workError` | only if lost before the work started, with `retry.on: ['connection-before-work']` |
 | `AdvisoryLockLostError` | session lost during `withSessionAdvisoryLock` work | `lock`, `stage`, `cause`, `workError` | no |
@@ -736,6 +775,14 @@ Limits:
   out. Bound what the work waits for yourself: the transaction timeouts can end the session on the server, but they
   do not make the work return.
 - Odyssey is not tested (no official image); PgBouncer 1.26.1 is.
+- **It depends on drizzle's internals.** It builds drizzle's transaction from drizzle's internal session
+  (`db._.session`) and the `NodePgSession` / `NodePgTransaction` constructors, as `db.transaction` does; a drizzle
+  release that changes them breaks it until the package follows. The peer range admits only tested drizzle versions
+  ([Requirements](#requirements)).
+- **Only node-postgres.** drizzle-orm 1.0's own `drizzle-orm/postgres` driver, postgres.js, Neon serverless and PGlite
+  are not supported.
+- **It is new.** The first release was on 2026-11-21, it has one maintainer, and its API is pre-1.0 and still
+  changes (see the CHANGELOG): pin the version.
 
 ## Cost
 
@@ -765,17 +812,20 @@ brackets the lowest and highest round. Raw output of every round and the summari
 
 Conditions: an Apple M4 laptop (macOS, Docker 29.9.3 in Docker Desktop), Node.js 24.22.1, Postgres 17.11 in Docker
 connected directly: **no PgBouncer, also for the `transactionPooler` rows**, which measure the package's own work (the
-text filter, the state snapshots), not a pooler. pg-runtime 0.12.0 with pg 8.23.1 and the drizzle-orm lines of
+text filter, the state snapshots), not a pooler. pg-runtime 0.12.0 (0.13.0, which adds one rejection handler per
+query of the work, showed no difference against it: see below) with pg 8.23.1 and the drizzle-orm lines of
 `repro/` (`BENCH_LINE`), a pool of 10, one INSERT per transaction. Every round measures every variant for 30 s after
 2 s of warm-up on an emptied table, in an order shuffled per round and concurrency (seeded, printed); each round is
 a separate process, and the two lines took turns. The `resetSession` rows use a pool whose connect handler sets
 `search_path`, `TimeZone` and `application_name`.
 
-The lowest and highest round of one cell differ by 17% at the median and by up to 30%, so read the table as ranges:
+The highest round of one cell is a median of 19% above its lowest, and up to 40% above it (1.0.0-rc.6, three
+timeouts, one caller: 1,167–1,634), so read the table as ranges:
 
 - The wrapper came out within 5% of `db.transaction` in both directions on both lines, with overlapping rounds. Its
   cost is not visible in this measurement.
-- The pooler text filter alone: within 2% on 0.45.4, 5–11% lower on 1.0.0-rc.6, rounds overlapping. If it costs
+- The pooler text filter alone: within about 2% on 0.45.4 (−2.3% with one caller), 5–11% lower on 1.0.0-rc.6,
+  rounds overlapping. If it costs
   something, it is less than about a tenth of a one-INSERT transaction.
 - Three timeouts and `resetSession` each add one query per transaction and left 71–79% of the throughput. A
   transaction with more work pays the same one query, so a smaller share; that was not measured.
@@ -783,6 +833,11 @@ The lowest and highest round of one cell differ by 17% at the median and by up t
   1.77–1.81 ms, and what remained was a quarter of the throughput with one caller (24–25%) and about a third with 10
   or 50 (34–36%). Where that is too much, `sessionStateCheck: false` keeps the text filter alone.
 - Above the pool's `max`, transactions queue for connections.
+
+0.13.0 against 0.12.0, on drizzle-orm 0.45.4 on 2026-12-08, three alternating rounds each with 10 s cells
+([`bench/results/2026-12-08/`](bench/results/2026-12-08/)): the wrapper's median moved by +0.5% to +2.1% and the other
+variants by −3.7% to +7.9%, while the baseline, which runs no package code, moved by −1.6% to +3.3% between the two
+sets of rounds. No difference this measurement can see. (The machine was faster that day; compare within the set.)
 
 What an idle laptop database cannot show:
 
@@ -806,7 +861,7 @@ Reproduce: `sh repro/run.sh` (installs both drizzle lines with this checkout's b
 - Node.js ≥ 24.
 - Postgres 15, 16, 17, 18 (the full suite runs on each, with PgBouncer 1.26.1 in front). PostgreSQL 19 (released
   2026-11-19) is not tested yet.
-- drizzle-orm `>=0.45.2 <0.46` and `>=1.0.0-rc.6 <2` (the full suite and the typecheck run against 0.45.2 and
+- drizzle-orm `>=0.45.2 <0.46` and `>=1.0.0-rc.6 <1.0.0-rc.7` (the full suite and the typecheck run against 0.45.2 and
   1.0.0-rc.6; differences in [Requirements](#requirements)), pg `^8.18.0`, TypeScript 5.9 – 7 (the consumer matrix
   covers `commonjs`, `node16`, `nodenext`, `bundler` + ESM, `nodenext` + ESM, latest drizzle-orm/pg, TypeScript 7;
   ts-jest 29 included; it installs drizzle-orm 0.45 and 1.0.0-rc.6, CommonJS and ESM consumers on each).

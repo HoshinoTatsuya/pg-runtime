@@ -25,6 +25,12 @@ import { TransactionClientMisuseError } from './transaction-client-misuse.error'
  * Listeners the work attached and did not remove are removed by `removeWorkListeners` when the
  * work ends, before the connection returns to the pool.
  *
+ * Every failed query that went through the wrapper and returned a promise is reported to
+ * `onQueryError` (when given): a COMMIT answered with ROLLBACK then names the query that aborted the
+ * transaction (`CommitRolledBackError.cause`). The query's own promise is returned unchanged; the
+ * report hangs on a branch of it. An own `query` of the connection (a substitute, a test spy) is
+ * returned as is without a pooler, as below, and is not reported.
+ *
  * Everything else is the connection's own methods, called on the connection itself: the driver
  * state does not see the wrapper.
  */
@@ -32,6 +38,7 @@ export function guardedClient(
   client: PoolClient,
   transactionEnded: () => boolean,
   transactionPooler: boolean,
+  onQueryError?: (error: unknown) => void,
 ): PoolClient {
   // Listeners attached by the work: event → functions in the order they were attached.
   const added = new Map<string | symbol, Array<(...args: unknown[]) => void>>();
@@ -118,7 +125,11 @@ export function guardedClient(
             throw queryHookError(new PoolerIncompatibleError(problems));
           }
         }
-        return method(...args);
+        const result = method(...args);
+        if (onQueryError !== undefined && typeof (result as { then?: unknown } | null)?.then === 'function') {
+          (result as PromiseLike<unknown>).then(undefined, onQueryError);
+        }
+        return result;
       };
     },
   });

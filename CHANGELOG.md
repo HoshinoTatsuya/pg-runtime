@@ -5,6 +5,47 @@ All notable changes to `@hoshinotatsuya/pg-runtime` are documented here. The for
 [Semantic Versioning](https://semver.org/) with the pre-1.0 convention: a **minor** bump may break the API,
 a **patch** bump never does. Every breaking release has a "Migration" subsection.
 
+## [0.13.0] - 2026-12-08
+
+### Added
+
+- **`CommitRolledBackError.cause`: the query that aborted the transaction.** When the work catches a failed query
+  and returns, Postgres answers COMMIT with ROLLBACK; the error used to say only that, leaving the caller to guess
+  which statement failed. It now carries, in `cause`, the last server error (a SQLSTATE other than `25P02`) of a
+  query sent through `tx` or the work's connection: a failure inside a savepoint that was rolled back comes before
+  it and is not reported, and the `25P02` failures after the abort are skipped. The package attaches one rejection
+  handler to each such query's promise; the promise the work gets is the same one. Measured against 0.12.0 on
+  drizzle-orm 0.45.4 (three alternating rounds each, `bench/results/2026-12-08/`): the wrapper's median moved by
+  +0.5% to +2.1%, within the −1.6% to +3.3% that the baseline itself moved. Spec on a real database on both
+  drizzle lines (`src/transaction-keeping-failure.db.spec.ts`); mutations (no cause, `25P02` counted) turn it red.
+- `repro/06-drizzle-postgres-driver.mjs`: what drizzle-orm 1.0's own driver, `drizzle-orm/postgres`, does on the
+  three rows that remain on node-postgres in 1.0 (it rejects a COMMIT answered with ROLLBACK, refuses pool use
+  inside a transaction, and reports a lost COMMIT answer as an ordinary error, the row stored). This package does
+  not support that driver; the script shows the difference.
+
+### Changed
+
+- **(breaking) The drizzle-orm 1.0 peer range is `>=1.0.0-rc.6 <1.0.0-rc.7`** (was `<2`). The package builds
+  drizzle's transaction from drizzle's internals (`db._.session`, the `NodePgSession` / `NodePgTransaction`
+  constructors), which have changed between release candidates; the range now admits only the release candidate
+  the suite runs on, and `src/peer-range.spec.ts` holds it there. The 0.45 range is unchanged.
+- `examples/commit-outcome.ts`: the `pg_xact_status()` lookup is `transactionStatus()`, and a failed lookup (the
+  server unreachable, or an id ahead of the server as after a failover to an asynchronous standby: "transaction ID …
+  is in the future") is `unknown` instead of an exception. Specs on both drizzle lines.
+- README (English and Russian): "Why not X?" has a row for `drizzle-orm/postgres` and an honest row for postgres.js
+  and Kysely, which already reject a COMMIT answered with ROLLBACK by default (postgres.js 4, Kysely 0.29.8 /
+  0.28.19); a transaction id means something only on the same cluster and timeline (failover); listing a parameter
+  in PgBouncer's `track_extra_parameters` does not track a `SET` after connecting unless the server reports that
+  parameter, so `SET app.*` still leaks; the limits name the dependency on drizzle's internals, the unsupported
+  `drizzle-orm/postgres` driver and the package's age; the cost section states the round-to-round spread against
+  the lower round (a median of 19%, up to 40%).
+- The JSDoc of `transactionKeepingFailure` lists the four defects drizzle-orm 1.0 fixed, as the README does.
+
+### Migration
+
+- A project on a drizzle-orm 1.0 release candidate other than rc.6 gets a peer-dependency warning (or error, with
+  strict peers): stay on rc.6 until the package moves, or override knowingly.
+
 ## [0.12.0] - 2026-12-07
 
 ### Fixed

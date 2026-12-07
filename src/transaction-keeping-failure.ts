@@ -30,19 +30,22 @@ import type { TransactionOptions } from './types/transaction-options.type';
  * A transaction on a separate pool connection, after which the ORIGINAL failure
  * is thrown, and the connection is returned to the pool healthy or destroyed.
  *
- * drizzle-orm 0.45 `db.transaction` does not fit: it has three defects (drizzle-orm 1.0
- * fixes these three), checked against a real database (the spec next to this file):
+ * drizzle-orm 0.45 `db.transaction` on node-postgres has four defects that drizzle-orm 1.0 fixes,
+ * checked against a real database (`drizzle-own-transaction.db.spec.ts`; the README's table):
  *  - BEGIN runs BEFORE the try block: when it fails, the connection never returns
  *    to the pool, and ten such failures hang all database access;
  *  - a COMMIT failure on a broken connection is replaced by a ROLLBACK failure,
  *    so the incident analysis starts from a false cause;
- *  - a connection on which the rollback failed is returned to the pool as healthy.
- * On top of that, on both lines: a COMMIT the server answered with ROLLBACK is a failure
- * (`CommitRolledBackError`), not a success with an empty database; a break after sending
- * COMMIT is `CommitOutcomeUnknownError` (it may have committed), not "it failed".
- * A server-side session break while the work is waiting is `TransactionConnectionLostError`
- * with the server's cause, not a process crash on `'error'` without a listener (0.45) and not
- * the "not queryable" failure of the work's next query (1.0).
+ *  - a connection on which the rollback failed is returned to the pool as healthy;
+ *  - a server-side session break while the work is waiting is an `'error'` event without a
+ *    listener, i.e. a process crash.
+ * Here the break is `TransactionConnectionLostError` with the server's cause (not the crash of 0.45
+ * and not the "not queryable" failure of the work's next query on 1.0). On top of that, on both
+ * lines: a COMMIT the server answered with ROLLBACK is a failure (`CommitRolledBackError`, with
+ * the query that aborted the transaction in `cause`), not a success with an empty database; a
+ * break after sending COMMIT is `CommitOutcomeUnknownError` (it may have committed), not "it
+ * failed"; a nested call on the same pool is refused at once instead of waiting for a second
+ * connection.
  *
  * The work gets a Drizzle transaction over the session of this connection: a nested
  * `tx.transaction(...)` becomes a savepoint, not BEGIN/COMMIT inside the

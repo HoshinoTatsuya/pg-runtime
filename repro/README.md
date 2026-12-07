@@ -49,6 +49,7 @@ the package is patched.
 | [`03-lost-after-commit.mjs`](03-lost-after-commit.mjs) | the server executes COMMIT, its answer is lost | an ordinary error; the row **is** stored | the same | `CommitOutcomeUnknownError`; the row is stored; the broken connection is gone |
 | [`04-nested-deadlock.mjs`](04-nested-deadlock.mjs) | 5 callers at once, each calls `db.transaction` inside `db.transaction`, pool `max: 5` | every caller holds one connection and waits for a second: nothing settles | the same | `NestedTransactionError` at once; with `nested: 'savepoint'` all 5 commit |
 | [`05-pooler-session-set.mjs`](05-pooler-session-set.mjs) | behind PgBouncer: instance A runs `SET app.tenant_id` inside a transaction, instance B queries next | B reads A's tenant | the same | the `SET` is refused before it is sent; `withTenant` sets it for the transaction only |
+| [`06-drizzle-postgres-driver.mjs`](06-drizzle-postgres-driver.mjs) | drizzle 1.0's own driver, `drizzle-orm/postgres` (not node-postgres): the work catches a failed statement; a nested call; a plain query on the pool inside a transaction; a lost COMMIT answer | no such driver: nothing to run | rejects the COMMIT answered with ROLLBACK; refuses the nested call and the plain query at once (`txGuard`); a lost COMMIT answer is an ordinary error, the row **is** stored | not supported by this package: there is no AFTER side |
 
 Notes:
 
@@ -57,6 +58,8 @@ Notes:
 - **03**: drizzle-orm 0.45 attaches no `'error'` listener to the connection it checks out, so this break would also
   crash the process with an unhandled `'error'` event (the README's fourth row). The script attaches a no-op listener
   for the BEFORE side so you can see what the caller receives; delete that line to see the crash.
+- **06** is not about this package: it shows what drizzle-orm 1.0's own driver already does on the rows that remain on
+  node-postgres in 1.0, so the comparison in the README's "Why not X?" table can be checked. `DRIVER` marks its lines.
 - **05** prints the diagnostic query for a leaked setting,
   `SELECT current_setting('app.tenant_id', true) AS v, (now() = statement_timestamp()) AS own_tx`:
   run as a standalone statement without parameters (the simple query protocol), outside a transaction of your own:
@@ -72,7 +75,7 @@ Notes:
 
 ## Expected output
 
-Copied from a run on 2026-12-07 on macOS (Docker Desktop) with package version 0.12.0 and Postgres 17.11; CI prints
+Copied from a run on 2026-12-08 on macOS (Docker Desktop) with package version 0.13.0 and Postgres 17.11; CI prints
 the same apart from the compose project name:
 
 ```text
@@ -80,10 +83,10 @@ $ sh repro/run.sh
 building the package from this checkout
 $ rimraf dist && tsc -p tsconfig.build.json && node scripts/emit-esm-types.cjs
 installing repro/package-lock.json
-starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-3392)
+starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-14466)
 
 [1] A failed BEGIN: 10 failures on a pool of max 10, then one more query
-  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.12.0
+  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.13.0
   BEFORE drizzle db.transaction x10, every BEGIN unanswered (query_timeout 500 ms)
          -> 10/10 failed (DrizzleQueryError (cause: Error: Query read timeout)); connections still checked out: 10/10   [as expected]
   BEFORE then one plain query, db.execute(SELECT 1), with the network healthy again
@@ -97,7 +100,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-3392
   OK
 
 [1] A failed BEGIN: 10 failures on a pool of max 10, then one more query
-  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.12.0
+  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.13.0
   BEFORE drizzle db.transaction x10, every BEGIN unanswered (query_timeout 500 ms)
          -> 10/10 failed (DrizzleQueryError (cause: Error: Query read timeout)); connections still checked out: 0/10   [as expected]
   BEFORE then one plain query, db.execute(SELECT 1), with the network healthy again
@@ -111,27 +114,27 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-3392
   OK
 
 [2] COMMIT answered with ROLLBACK after the work swallowed a failed statement
-  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.12.0
+  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.13.0
   BEFORE drizzle db.transaction: INSERT, then a failed statement that the work catches
          -> resolved with "order before placed"; rows stored: 0   [as expected]
   AFTER  transactionKeepingFailure, the same work
-         -> rejected: CommitRolledBackError: COMMIT answered ROLLBACK: the transaction was aborted by a failed query that the work caught; nothing was written; rows stored: 0   [as expected]
+         -> rejected: CommitRolledBackError (cause: DatabaseError: division by zero); rows stored: 0   [as expected]
   AFTER  the pool afterwards
          -> checked out: 0, idle: 1   [as expected]
   OK
 
 [2] COMMIT answered with ROLLBACK after the work swallowed a failed statement
-  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.12.0
+  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.13.0
   BEFORE drizzle db.transaction: INSERT, then a failed statement that the work catches
          -> resolved with "order before placed"; rows stored: 0   [as expected]
   AFTER  transactionKeepingFailure, the same work
-         -> rejected: CommitRolledBackError: COMMIT answered ROLLBACK: the transaction was aborted by a failed query that the work caught; nothing was written; rows stored: 0   [as expected]
+         -> rejected: CommitRolledBackError (cause: DatabaseError: division by zero); rows stored: 0   [as expected]
   AFTER  the pool afterwards
          -> checked out: 0, idle: 1   [as expected]
   OK
 
 [3] The connection is lost after COMMIT was sent
-  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.12.0
+  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.13.0
   BEFORE drizzle db.transaction: INSERT, COMMIT executed, the server's answer lost
          -> rejected: DrizzleQueryError (cause: Error: Client has encountered a connection error and is not queryable); outcome-unknown error: no; server answered COMMIT with "COMMIT"; rows stored: 1   [as expected]
   AFTER  transactionKeepingFailure, the same break
@@ -143,7 +146,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-3392
   OK
 
 [3] The connection is lost after COMMIT was sent
-  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.12.0
+  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.13.0
   BEFORE drizzle db.transaction: INSERT, COMMIT executed, the server's answer lost
          -> rejected: DrizzleQueryError (cause: Error: Connection terminated unexpectedly); outcome-unknown error: no; server answered COMMIT with "COMMIT"; rows stored: 1   [as expected]
   AFTER  transactionKeepingFailure, the same break
@@ -155,7 +158,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-3392
   OK
 
 [4] Nested transaction on the same pool, 5 concurrent callers, pool max 5
-  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.12.0
+  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.13.0
   BEFORE drizzle db.transaction calling db.transaction inside, 5 callers at once
          -> none of 5 settled after 3000 ms; connections checked out: 5/5, callers waiting for a connection: 5   [as expected]
   AFTER  transactionKeepingFailure inside transactionKeepingFailure (default nested: refuse)
@@ -165,7 +168,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-3392
   OK
 
 [4] Nested transaction on the same pool, 5 concurrent callers, pool max 5
-  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.12.0
+  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.13.0
   BEFORE drizzle db.transaction calling db.transaction inside, 5 callers at once
          -> none of 5 settled after 3000 ms; connections checked out: 5/5, callers waiting for a connection: 5   [as expected]
   AFTER  transactionKeepingFailure inside transactionKeepingFailure (default nested: refuse)
@@ -175,7 +178,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-3392
   OK
 
 [5] Session SET behind PgBouncer (transaction mode, one server connection)
-  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.12.0
+  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.13.0
   BEFORE instance A: db.transaction with SET app.tenant_id = 'tenant-a'; then instance B runs the diagnostic query
          -> B sees v = 'tenant-a', own_tx = true -> session state left on the server connection by A   [as expected]
   AFTER  the same work in transactionKeepingFailure(..., { transactionPooler: true })
@@ -185,7 +188,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-3392
   OK
 
 [5] Session SET behind PgBouncer (transaction mode, one server connection)
-  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.12.0
+  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.13.0
   BEFORE instance A: db.transaction with SET app.tenant_id = 'tenant-a'; then instance B runs the diagnostic query
          -> B sees v = 'tenant-a', own_tx = true -> session state left on the server connection by A   [as expected]
   AFTER  the same work in transactionKeepingFailure(..., { transactionPooler: true })
@@ -194,5 +197,22 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-3392
          -> inside the transaction v = 'tenant-a'; B sees v = '', own_tx = true   [as expected]
   OK
 
-reproductions: all 5 behaved as documented
+[6] drizzle-orm 1.0's own driver, drizzle-orm/postgres (not supported here)
+  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.13.0
+  (drizzle-orm 0.45 has no drizzle-orm/postgres driver: nothing to run on this line)
+  OK
+
+[6] drizzle-orm 1.0's own driver, drizzle-orm/postgres (not supported here)
+  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.13.0
+  DRIVER db.transaction: INSERT, then a failed statement that the work catches (COMMIT is answered with ROLLBACK)
+         -> rejected: Error: COMMIT rolled back the transaction, because a statement in it failed earlier and its error was caught. Nothing in the transaction was saved.; rows stored: 0   [as expected]
+  DRIVER db.transaction calling db.transaction inside, 2 callers at once on max: 2
+         -> 2/2 rejected at once (@drizzle/postgres: this pool was used INSIDE its own transaction() callb…)   [as expected]
+  DRIVER a plain db.execute on the pool inside db.transaction
+         -> rejected at once: DrizzleQueryError (cause: Error: @drizzle/postgres: this pool was used INSIDE its own tr…)   [as expected]
+  DRIVER db.transaction: INSERT, COMMIT executed, the server's answer lost
+         -> rejected: Error: connection terminated unexpectedly; server answered COMMIT with "COMMIT"; rows stored: 1   [as expected]
+  OK
+
+reproductions: all 6 behaved as documented
 ```

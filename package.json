@@ -1,6 +1,6 @@
 {
   "name": "@hoshinotatsuya/pg-runtime",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "Postgres transactions for drizzle-orm and node-postgres that never leak, poison or misreport a pool connection: safe BEGIN/COMMIT/ROLLBACK, retries, savepoints, advisory locks, RLS context and transaction-pooler (PgBouncer) guards.",
   "keywords": [
     "postgres",
@@ -74,7 +74,7 @@
   },
   "peerDependencies": {
     "@types/pg": ">=8.15.0",
-    "drizzle-orm": ">=0.45.2 <0.46 || >=1.0.0-rc.6 <2",
+    "drizzle-orm": ">=0.45.2 <0.46 || >=1.0.0-rc.6 <1.0.0-rc.7",
     "pg": "^8.18.0"
   },
   "peerDependenciesMeta": {

@@ -3,7 +3,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 
 import { runInvoicing } from '../examples/advisory-locks';
-import { placeOrderFindingOutcome } from '../examples/commit-outcome';
+import { placeOrderFindingOutcome, transactionStatus } from '../examples/commit-outcome';
 import { createDb, orders, placeOrder } from '../examples/quick-start';
 import { CLIENT_MISUSE } from './constants/client-misuse.constant';
 import { PoolerIncompatibleError } from './pooler-incompatible.error';
@@ -116,6 +116,29 @@ describeDb('README examples on a real database [requires PG_TEST_URL]', () => {
       }
     },
   );
+
+  // After a failover to an asynchronous standby the recorded id can be ahead of the new primary, and
+  // pg_xact_status() raises "transaction ID … is in the future": the example answers unknown, not an error.
+  it('commit-outcome: a committed id is committed; an id ahead of the server (as after a failover) is unknown', async () => {
+    const { rows } = await handle.pool.query<{ xid: string; ahead: string }>(
+      'SELECT pg_current_xact_id()::text AS xid, (pg_current_xact_id()::text::bigint + 1000000)::text AS ahead',
+    );
+    const { xid, ahead } = rows[0] as { xid: string; ahead: string };
+    await expect(transactionStatus(handle.pool, xid)).resolves.toBe('committed');
+    await expect(
+      handle.pool.query('SELECT pg_xact_status($1::xid8)', [ahead]).catch((error: Error) => error.message),
+    ).resolves.toMatch(/^transaction ID \d+ is in the future$/);
+    await expect(transactionStatus(handle.pool, ahead)).resolves.toBe('unknown');
+  });
+
+  it('commit-outcome: the server cannot be reached for the lookup: unknown, not an error', async () => {
+    const unreachable = new Pool({ connectionString: 'postgres://postgres@127.0.0.1:1/none' });
+    try {
+      await expect(transactionStatus(unreachable, '1000')).resolves.toBe('unknown');
+    } finally {
+      await unreachable.end();
+    }
+  });
 
   it('commit-outcome: COMMIT answered in time: committed with the id, no status query', async () => {
     const outcome = await placeOrderFindingOutcome(handle, 'bob', 5);

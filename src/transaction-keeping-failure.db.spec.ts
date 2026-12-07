@@ -365,6 +365,46 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     }
   });
 
+  it('COMMIT answered ROLLBACK: the cause is the query that aborted the transaction, not a savepoint failure before it nor the 25P02 after it', async () => {
+    const pool = new Pool({ connectionString: database.url, max: 1 });
+    try {
+      const outcome = await transactionKeepingFailure(drizzle({ client: pool }), async (tx) => {
+        // Rolled back with its savepoint: the transaction goes on.
+        await tx.transaction(async (sp) => sp.execute(sql`SELECT 1 / 0`)).catch(() => undefined);
+        await tx.execute(sql`INSERT INTO tkf VALUES ('cause.before')`);
+        await tx.execute(sql`select ${'not-a-uuid'}::uuid`).catch(() => undefined);
+        // After the abort every query gets 25P02.
+        await tx.execute(sql`SELECT 1`).catch(() => undefined);
+        return 'the work returned success';
+      }).catch((error: unknown) => error);
+
+      expect(outcome).toBeInstanceOf(CommitRolledBackError);
+      const cause = (outcome as Error).cause as { code?: string; message?: string } | undefined;
+      expect([cause?.code, cause?.message]).toEqual([
+        '22P02',
+        'invalid input syntax for type uuid: "not-a-uuid"',
+      ]);
+      expect(await names(pool, 'cause.%')).toEqual([]);
+    } finally {
+      await release(pool);
+    }
+  });
+
+  it('COMMIT answered ROLLBACK after a failure on the raw connection (the second argument): that failure is the cause', async () => {
+    const pool = new Pool({ connectionString: database.url, max: 1 });
+    try {
+      const outcome = await transactionKeepingFailure(drizzle({ client: pool }), async (_tx, client) => {
+        await client.query('SELECT 1 / 0').catch(() => undefined);
+        return 'the work returned success';
+      }).catch((error: unknown) => error);
+
+      expect(outcome).toBeInstanceOf(CommitRolledBackError);
+      expect(((outcome as Error).cause as { code?: string } | undefined)?.code).toBe('22012');
+    } finally {
+      await release(pool);
+    }
+  });
+
   it('wrapFailure gets the stage and the original failure, for the project QueryFailedError shape', async () => {
     const beginFailure = new Error('BEGIN failed');
     const pool = poolFailing({ begin: beginFailure });

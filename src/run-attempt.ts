@@ -10,6 +10,7 @@ import { NO_ACTIVE_TRANSACTION } from './constants/no-active-transaction.constan
 import { SESSION_BASELINE } from './constants/session-baseline.constant';
 import { SESSION_PROBE_SQL } from './constants/session-probe.constant';
 import { SESSION_RESET_SQL } from './constants/session-reset.constant';
+import { SQLSTATE_PATTERN } from './constants/sqlstate-pattern.constant';
 import { TRANSACTION_COMMAND } from './constants/transaction-command.constant';
 import { TRANSACTION_STAGE } from './constants/transaction-stage.constant';
 import { drizzleTransaction } from './drizzle-transaction';
@@ -88,7 +89,21 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
   // would go into the connection's queue AFTER our COMMIT, i.e. outside the
   // transaction, and after release into the transaction of the connection's next owner.
   let workReturned = false;
-  const guarded = guardedClient(client, () => workReturned, options.transactionPooler === true);
+  // The server error that aborted the transaction, if the work caught it and COMMIT answers ROLLBACK:
+  // the last failure with a SQLSTATE other than 25P02, which every query after the abort gets.
+  let abortCause: Error | undefined;
+  const onQueryError = (error: unknown): void => {
+    const code = (error as { code?: unknown } | null)?.code;
+    if (
+      error instanceof Error &&
+      typeof code === 'string' &&
+      SQLSTATE_PATTERN.test(code) &&
+      code !== IN_FAILED_TRANSACTION
+    ) {
+      abortCause = error;
+    }
+  };
+  const guarded = guardedClient(client, () => workReturned, options.transactionPooler === true, onQueryError);
   // Server connection state at the start of the transaction (only behind a pooler).
   let before: SessionState | undefined;
   // Session cleanup query (`resetSession`): to the defaults, a shared one;
@@ -217,7 +232,7 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
     if (outsideTransaction) {
       ending = new ManualTransactionControlError();
     } else if (committed.command === TRANSACTION_COMMAND.rollback) {
-      ending = new CommitRolledBackError();
+      ending = new CommitRolledBackError(abortCause);
     }
     if (before !== undefined && probe !== undefined && !outsideTransaction) {
       const leak = sessionLeak(before, probe, ending === undefined, ending);

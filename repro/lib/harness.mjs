@@ -42,6 +42,8 @@ export function loadLine(line) {
     drizzle: runtimeRequire('drizzle-orm/node-postgres').drizzle,
     sql: runtimeRequire('drizzle-orm').sql,
     pg: runtimeRequire('pg'),
+    // Other entry points of the same drizzle-orm copy (06 loads drizzle-orm/postgres on 1.0).
+    load: runtimeRequire,
   };
 }
 
