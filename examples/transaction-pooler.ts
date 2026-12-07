@@ -16,6 +16,20 @@ export function createPoolerDb(connectionString: string) {
   return drizzle({ client: pool });
 }
 
+/** The first error of `type` in the `cause` chain: through `tx`, drizzle wraps it in its DrizzleQueryError. */
+export function causeOf<T extends Error>(
+  error: unknown,
+  type: abstract new (...args: never[]) => T,
+): T | undefined {
+  for (let current = error, depth = 0; current instanceof Error && depth < 10; depth += 1) {
+    if (current instanceof type) {
+      return current;
+    }
+    current = current.cause;
+  }
+  return undefined;
+}
+
 export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
   try {
     await transactionKeepingFailure(
@@ -27,8 +41,10 @@ export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
       { transactionPooler: true, resetAppSettings: ['app.request_reason'] },
     );
   } catch (error) {
-    if (error instanceof PoolerIncompatibleError) {
-      // A session-level statement (SET without LOCAL, LISTEN, PREPARE, …) was refused before it was sent.
+    const refused = causeOf(error, PoolerIncompatibleError);
+    if (refused) {
+      // A session-level statement (SET without LOCAL, LISTEN, PREPARE, …) was refused before it was sent;
+      // refused.problems names it. Sent through tx it is the cause of drizzle's error, through client directly.
     }
     if (error instanceof SessionStateLeakError) {
       // The work changed server session state bypassing the text filter (DO block, function, EXECUTE).

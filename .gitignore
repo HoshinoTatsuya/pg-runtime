@@ -6,3 +6,7 @@ coverage/
 *.tsbuildinfo
 .env
 .DS_Store
+# repro/: its own install and the package tarball run.sh builds
+repro/node_modules/
+repro/lines/*/node_modules/
+repro/.pack/

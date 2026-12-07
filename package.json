@@ -1,6 +1,6 @@
 {
   "name": "@hoshinotatsuya/pg-runtime",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "description": "Postgres transactions for drizzle-orm and node-postgres that never leak, poison or misreport a pool connection: safe BEGIN/COMMIT/ROLLBACK, retries, savepoints, advisory locks, RLS context and transaction-pooler (PgBouncer) guards.",
   "keywords": [
     "postgres",
@@ -63,7 +63,7 @@
   "scripts": {
     "build": "rimraf dist && tsc -p tsconfig.build.json && node scripts/emit-esm-types.cjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.examples.json && tsc -p tsconfig.drizzle-1.json",
-    "lint": "biome check src examples test-deps/drizzle-1/specs",
+    "lint": "biome check src examples test-deps/drizzle-1/specs repro",
     "test": "scripts/with-pgbouncer.sh scripts/test-drizzle-lines.sh",
     "test:consumers": "scripts/consumer-matrix.sh",
     "prepublishOnly": "pnpm run typecheck && pnpm run test && pnpm run test:consumers && pnpm run build"

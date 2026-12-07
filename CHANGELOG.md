@@ -5,6 +5,30 @@ All notable changes to `@hoshinotatsuya/pg-runtime` are documented here. The for
 [Semantic Versioning](https://semver.org/) with the pre-1.0 convention: a **minor** bump may break the API,
 a **patch** bump never does. Every breaking release has a "Migration" subsection.
 
+## [0.11.0] - 2026-12-07
+
+No change in the package's code or API.
+
+### Added
+
+- `repro/`: the README's "Why not db.transaction?" table as scripts you can run (`sh repro/run.sh`): a failed
+  BEGIN, COMMIT answered with ROLLBACK, a break after COMMIT, a nested call on the same pool, a session `SET`
+  behind PgBouncer, each with drizzle's `db.transaction` next to `transactionKeepingFailure`, on drizzle-orm 0.45.4
+  and 1.0.0-rc.6, against Postgres 17 and PgBouncer 1.26.1. A script exits non-zero when an outcome differs from the
+  documented one; the CI job `repro` runs them. Not part of the npm package.
+- The consumer matrix (`test:consumers`, run before publishing) installs drizzle-orm 1.0.0-rc.6 too: CommonJS
+  consumers (`commonjs`, `nodenext`, with ts-jest) and ESM consumers (`bundler`, `nodenext`, TypeScript 6 and 7).
+
+### Fixed (documentation)
+
+- The pooler example in the README checked `error instanceof PoolerIncompatibleError`, which is false whenever the
+  refused statement went through `tx`: drizzle wraps whatever its query threw in its `DrizzleQueryError`, so the
+  package's error is the `cause`. The example now looks through the `cause` chain (`causeOf`), the Errors section
+  says which errors arrive wrapped (`PoolerIncompatibleError`, `TransactionClientMisuseError` for a query after
+  the work), and a spec on a real database checks both on each drizzle-orm line.
+- README: "Reproduce it yourself" link, and the diagnostic query for a leaked session setting behind a pooler
+  (`current_setting(…)` with `now() = statement_timestamp()`).
+
 ## [0.10.0] - 2026-11-29
 
 ### Added

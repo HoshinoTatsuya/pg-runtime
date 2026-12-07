@@ -2,7 +2,12 @@ import { sql } from 'drizzle-orm';
 
 import { runInvoicing } from '../examples/advisory-locks';
 import { createDb, orders, placeOrder } from '../examples/quick-start';
+import { causeOf } from '../examples/transaction-pooler';
+import { CLIENT_MISUSE } from './constants/client-misuse.constant';
+import { PoolerIncompatibleError } from './pooler-incompatible.error';
 import { createTestDatabase } from './testing/test-database';
+import { TransactionClientMisuseError } from './transaction-client-misuse.error';
+import { transactionKeepingFailure } from './transaction-keeping-failure';
 
 const adminUrl = process.env.PG_TEST_URL;
 const describeDb = adminUrl ? describe : describe.skip;
@@ -44,6 +49,37 @@ describeDb('README examples on a real database [requires PG_TEST_URL]', () => {
       { customer_id: 7, state: 'issued' },
       { customer_id: 8, state: 'draft' },
     ]);
+  });
+
+  // The README's Errors section: the package's error raised inside a query sent through `tx` arrives as the
+  // cause of drizzle's DrizzleQueryError (on both drizzle lines), and the pooler example's causeOf finds it.
+  it("transaction-pooler: a refused SET sent through tx is the cause of drizzle's error; causeOf finds it", async () => {
+    const outcome = await transactionKeepingFailure(
+      handle.db,
+      async (tx) => {
+        await tx.execute(sql`SET work_mem = '64MB'`);
+      },
+      { transactionPooler: true },
+    ).catch((error: unknown) => error);
+    expect([(outcome as Error).constructor.name, outcome instanceof PoolerIncompatibleError]).toEqual([
+      'DrizzleQueryError',
+      false,
+    ]);
+    expect(causeOf(outcome, PoolerIncompatibleError)?.problems).toEqual([
+      'SET without LOCAL stays on the server connection',
+    ]);
+  });
+
+  it("a query through tx after the work ended: TransactionClientMisuseError as the cause of drizzle's error", async () => {
+    let later: (() => Promise<unknown>) | undefined;
+    await transactionKeepingFailure(handle.db, async (tx) => {
+      later = () => tx.execute(sql`SELECT 1`);
+    });
+    const outcome = await Promise.resolve()
+      .then(() => later?.())
+      .catch((error: unknown) => error);
+    expect((outcome as Error).constructor.name).toBe('DrizzleQueryError');
+    expect(causeOf(outcome, TransactionClientMisuseError)?.misuse).toBe(CLIENT_MISUSE.afterEnd);
   });
 
   it('replace-db-transaction: both updates are committed together, the connection went back to the pool', async () => {

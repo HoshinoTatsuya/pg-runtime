@@ -1,0 +1,14 @@
+{
+  "name": "pg-runtime-repro",
+  "private": true,
+  "description": "Reproductions for the README of @hoshinotatsuya/pg-runtime: drizzle's db.transaction next to transactionKeepingFailure, on drizzle-orm 0.45.4 and 1.0.0-rc.6. Not part of the npm package.",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": ["lines/drizzle-0.45", "lines/drizzle-1.0"],
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
+  }
+}

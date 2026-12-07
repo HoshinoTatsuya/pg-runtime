@@ -12,9 +12,14 @@
 # resolved to `.d.cts`, while in the consumer it resolved to `.d.ts`, and `withTenant(tx)` gave
 # TS2345 (two different `SQL` declarations of one installation).
 #
+# drizzle-orm 1.0 (`*-drizzle1`): ESM only, so a CommonJS consumer loads it through Node's `require` of
+# an ES module, and its jest (CommonJS runtime) transforms drizzle's files as jest.drizzle-1.config.js
+# does. `drizzle(pool)` does not use the pool on 1.0 (the argument is read as a config object and a
+# default pool is created), so the consumer code says `drizzle({ client: pool })` there.
+#
 # Run: scripts/consumer-matrix.sh. Directories come from mkdtemp and are removed at the end.
 # Tool versions are those of the consumer on which the defect showed up, plus
-# cases on the latest drizzle-orm/pg/TypeScript (`*-latest`).
+# cases on the latest drizzle-orm/pg/TypeScript (`*-latest`) and on drizzle-orm 1.0 (`*-drizzle1`).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/pg-runtime-consumers-XXXXXX")"
@@ -108,14 +113,39 @@ JSON
   "include": ["src"]
 }
 JSON
-  printf '%s' "${CONSUMER_TS}" >"${dir}/src/consumer.ts"
+  if [[ "${drizzle}" == 1.* ]]; then
+    printf '%s' "${CONSUMER_TS}" | sed 's#drizzle(pool)#drizzle({ client: pool })#g' >"${dir}/src/consumer.ts"
+    grep -q 'drizzle({ client: pool })' "${dir}/src/consumer.ts" || { echo "${label}: consumer code not rewritten"; exit 1; }
+  else
+    printf '%s' "${CONSUMER_TS}" >"${dir}/src/consumer.ts"
+  fi
   # ESM with nodenext requires an extension in a relative import; the CJS jest runner does not.
   if [[ "${type}" == "module" && "${resolution}" == "nodenext" ]]; then
     printf '%s' "${SPEC_TS}" | sed "s#'./consumer'#'./consumer.js'#" >"${dir}/src/consumer.spec.ts"
   else
     printf '%s' "${SPEC_TS}" >"${dir}/src/consumer.spec.ts"
   fi
-  cat >"${dir}/jest.config.js" <<'JS'
+  if [[ "${drizzle}" == 1.* ]]; then
+    # drizzle-orm 1.x files by their real path in the pnpm store (jest resolves symlinks): transpiled
+    # to CommonJS without a type check; the rest of node_modules is not transformed.
+    cat >"${dir}/jest.config.js" <<'JS'
+const DRIZZLE_1_FILES = '/drizzle-orm@1\\.[^/]*/node_modules/drizzle-orm/';
+module.exports = {
+  testEnvironment: 'node',
+  roots: ['<rootDir>/src'],
+  transform: {
+    '^.+\\.ts$': ['ts-jest', { tsconfig: 'tsconfig.json' }],
+    [`${DRIZZLE_1_FILES}.+\\.js$`]: [
+      'ts-jest',
+      { tsconfig: { allowJs: true, isolatedModules: true, module: 'commonjs', target: 'es2023', esModuleInterop: true } },
+    ],
+  },
+  transformIgnorePatterns: [`^(?!.*${DRIZZLE_1_FILES}).*/node_modules/`],
+  maxWorkers: 2,
+};
+JS
+  else
+    cat >"${dir}/jest.config.js" <<'JS'
 module.exports = {
   testEnvironment: 'node',
   roots: ['<rootDir>/src'],
@@ -123,6 +153,7 @@ module.exports = {
   maxWorkers: 2,
 };
 JS
+  fi
   (cd "${dir}" && pnpm install --prefer-offline --silent >"${dir}/install.log" 2>&1) || {
     echo "${label}: install failed"; tail -5 "${dir}/install.log"; failures=$((failures + 1)); return
   }
@@ -164,6 +195,12 @@ run_case commonjs-latest commonjs "" commonjs jest 0.45.4 8.23.1
 run_case nodenext-esm-latest nodenext nodenext module tsc-only 0.45.4 8.23.1
 run_case nodenext-esm-ts7 nodenext nodenext module tsc-only 0.45.4 8.23.1 7.0.2
 run_case commonjs-ts7 commonjs "" commonjs tsc-only 0.45.4 8.23.1 7.0.2
+# drizzle-orm 1.0: CommonJS consumers (ts-jest included) and ESM consumers, TypeScript 6 and 7.
+run_case commonjs-drizzle1 commonjs "" commonjs jest 1.0.0-rc.6 8.23.1
+run_case nodenext-drizzle1 nodenext nodenext commonjs jest 1.0.0-rc.6 8.23.1
+run_case bundler-esm-drizzle1 esnext bundler module tsc-only 1.0.0-rc.6 8.23.1
+run_case nodenext-esm-drizzle1 nodenext nodenext module tsc-only 1.0.0-rc.6 8.23.1
+run_case nodenext-esm-drizzle1-ts7 nodenext nodenext module tsc-only 1.0.0-rc.6 8.23.1 7.0.2
 
 if [[ "${failures}" -gt 0 ]]; then
   echo "consumer matrix: ${failures} red"

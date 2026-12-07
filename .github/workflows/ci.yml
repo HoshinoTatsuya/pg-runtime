@@ -56,9 +56,27 @@ jobs:
             .jest-report.drizzle-1.json
           if-no-files-found: ignore
 
+  repro:
+    # repro/run.sh: every reproduction of the README's "Why not db.transaction?" table against drizzle-orm
+    # 0.45.4 and 1.0.0-rc.6, with the package built from this commit. A script exits non-zero when an
+    # outcome differs from the documented one (above all: when the package side stops behaving), and
+    # run.sh exits non-zero if any script did.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: sh repro/run.sh
+
   consumers:
     # The packed package in throwaway consumer projects (commonjs, node16, nodenext, bundler+ESM,
-    # nodenext+ESM, latest drizzle-orm/pg, TypeScript 7): tsc, ts-jest and loading the entry point.
+    # nodenext+ESM, latest drizzle-orm/pg, TypeScript 7, drizzle-orm 1.0): tsc, ts-jest and loading the
+    # entry point.
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

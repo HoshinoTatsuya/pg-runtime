@@ -60,6 +60,11 @@ export const transfer = (from: number, to: number, amount: number) =>
 
 С drizzle-orm 1.0 пакет по-прежнему нужен для трёх последних строк и для всего, что ниже.
 
+**Проверьте сами.** [`repro/`](repro/README.md) запускает `db.transaction` из drizzle и `transactionKeepingFailure`
+рядом, на drizzle-orm 0.45.4 и 1.0.0-rc.6, против настоящих Postgres 17 и PgBouncer: отказ BEGIN, ROLLBACK в ответ
+на COMMIT, обрыв после COMMIT, вложенный вызов, сессионный `SET` за пулером. Одна команда: `sh repro/run.sh`
+(описание на английском).
+
 ## Что делает
 
 - Выполняет работу в транзакции на своём соединении пула и отдаёт исходный отказ; соединение возвращается
@@ -503,6 +508,20 @@ export function createPoolerDb(connectionString: string) {
   return drizzle({ client: pool });
 }
 
+/** The first error of `type` in the `cause` chain: through `tx`, drizzle wraps it in its DrizzleQueryError. */
+export function causeOf<T extends Error>(
+  error: unknown,
+  type: abstract new (...args: never[]) => T,
+): T | undefined {
+  for (let current = error, depth = 0; current instanceof Error && depth < 10; depth += 1) {
+    if (current instanceof type) {
+      return current;
+    }
+    current = current.cause;
+  }
+  return undefined;
+}
+
 export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
   try {
     await transactionKeepingFailure(
@@ -514,8 +533,10 @@ export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
       { transactionPooler: true, resetAppSettings: ['app.request_reason'] },
     );
   } catch (error) {
-    if (error instanceof PoolerIncompatibleError) {
-      // A session-level statement (SET without LOCAL, LISTEN, PREPARE, …) was refused before it was sent.
+    const refused = causeOf(error, PoolerIncompatibleError);
+    if (refused) {
+      // A session-level statement (SET without LOCAL, LISTEN, PREPARE, …) was refused before it was sent;
+      // refused.problems names it. Sent through tx it is the cause of drizzle's error, through client directly.
     }
     if (error instanceof SessionStateLeakError) {
       // The work changed server session state bypassing the text filter (DO block, function, EXECUTE).
@@ -525,6 +546,13 @@ export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
   }
 }
 ```
+
+**Как найти утёкшую настройку.** Там, где видно чужое значение, выполните
+`SELECT current_setting('app.tenant_id', true) AS v, (now() = statement_timestamp()) AS own_tx`.
+`own_tx = true` — запрос идёт в СВОЕЙ транзакции, значит непустое `v` — сессионное состояние, оставленное на
+серверном соединении (ищите `SET` без `LOCAL`); `own_tx = false` — вы внутри чужой незакрытой транзакции (ищите,
+кто не сделал `COMMIT`). [`repro/05-pooler-session-set.mjs`](repro/05-pooler-session-set.mjs) показывает первый
+случай за PgBouncer.
 
 Чего защита НЕ ловит (названо, чтобы на неё не ссылались):
 
@@ -550,6 +578,11 @@ export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
 ### Ошибки
 
 Тексты ошибок на английском; сверяйте класс и поля, а не текст.
+
+Ошибка, которую пакет поднимает изнутри запроса (`PoolerIncompatibleError`, `TransactionClientMisuseError` на запрос
+после работы), приходит как `cause` у `DrizzleQueryError` из drizzle, если запрос шёл через `tx` (drizzle
+оборачивает всё, что бросил его запрос), и напрямую — если через сырой `client`. Ищите её по цепочке `cause`, как
+делает `causeOf` в примере для пулера выше.
 
 | Класс | Когда | Поля | Повтор |
 |---|---|---|---|
@@ -614,7 +647,7 @@ export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
 - drizzle-orm `>=0.45.2 <0.46` и `>=1.0.0-rc.6 <2` (полный набор и проверка типов идут на 0.45.2 и 1.0.0-rc.6;
   различия — в разделе [Требования](#требования)), pg `^8.18.0`, TypeScript 5.9 – 7 (матрица потребителей:
   `commonjs`, `node16`, `nodenext`, `bundler` + ESM, `nodenext` + ESM, последние drizzle-orm/pg, TypeScript 7; с
-  ts-jest 29; ставит drizzle-orm 0.45).
+  ts-jest 29; ставит drizzle-orm 0.45 и 1.0.0-rc.6, потребители CommonJS и ESM на каждой).
 
 ## Поведение при отказе
 
@@ -636,6 +669,7 @@ pnpm run test:consumers # пакует пакет и компилирует ег
 pnpm typecheck          # исходники и examples/, против drizzle-orm 0.45 и 1.0
 pnpm lint
 pnpm build
+sh repro/run.sh         # воспроизведения таблицы «Почему не db.transaction?», см. repro/README.md
 ```
 
 `pnpm test` нужен Docker. Jest идёт через `jest-groups`: группы не больше 300 тестов, не больше двух воркеров,

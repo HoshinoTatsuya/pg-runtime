@@ -1,0 +1,8 @@
+{
+  "name": "pg-runtime-repro-drizzle-0.45",
+  "private": true,
+  "description": "drizzle-orm 0.45 for the reproductions; run.sh unpacks the freshly built package into this folder's node_modules, so it loads THIS drizzle.",
+  "dependencies": {
+    "drizzle-orm": "0.45.4"
+  }
+}

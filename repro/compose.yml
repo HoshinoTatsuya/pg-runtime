@@ -1,0 +1,28 @@
+# Postgres 17 and PgBouncer 1.26.1 in transaction mode for the reproduction scripts; started and
+# removed by run.sh. Host ports are picked by Docker (run.sh asks `docker compose port`), so the
+# reproductions never collide with a Postgres already running on the machine.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      # A throwaway server reachable only from 127.0.0.1 and the compose network: no passwords.
+      POSTGRES_HOST_AUTH_METHOD: trust
+    command: ['postgres', '-c', 'fsync=off']
+    ports:
+      - '127.0.0.1::5432'
+    healthcheck:
+      # Over TCP: the temporary server of initdb listens only on the unix socket.
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres']
+      interval: 1s
+      timeout: 3s
+      retries: 60
+  pgbouncer:
+    # PgBouncer 1.26.1, pinned by content (the same image the package's test suite uses).
+    image: edoburu/pgbouncer@sha256:8638aa563607256d3c7440437534195f1066a92b68015d89ae9d6b935b444a6d
+    volumes:
+      - ./pgbouncer:/etc/pgbouncer:ro
+    ports:
+      - '127.0.0.1::5432'
+    depends_on:
+      postgres:
+        condition: service_healthy
