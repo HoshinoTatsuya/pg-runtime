@@ -5,6 +5,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Client, Pool, type PoolClient } from 'pg';
 
 import { CommitRolledBackError } from './commit-rolled-back.error';
+import { COMMIT_PROBE } from './constants/commit-probe.constant';
 import { ISOLATION_LEVEL } from './constants/isolation-level.constant';
 import { SESSION_STATE_KIND } from './constants/session-state-kind.constant';
 import { ManualTransactionControlError } from './manual-transaction-control.error';
@@ -337,7 +338,8 @@ describePooler('transactionPooler on a real PgBouncer [requires PG_TEST_URL and 
     });
     const outcome = await run(async (_tx, client) => client.query('INSERT INTO child VALUES (1)'));
     expect((outcome as { error: { code?: string } }).error.code).toBe('23503');
-    expect(sent.filter((text) => text.startsWith('ROLLBACK'))).toEqual(['ROLLBACK']);
+    // No session state check after it; the level read (`COMMIT_PROBE`) is in the same message.
+    expect(sent.filter((text) => text.startsWith('ROLLBACK'))).toEqual([COMMIT_PROBE.sql]);
   });
 
   it('a swallowed query failure (COMMIT answered ROLLBACK) without a leak: CommitRolledBackError, as without a pooler', async () => {

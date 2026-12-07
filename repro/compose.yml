@@ -1,9 +1,11 @@
-# Postgres 17 and PgBouncer 1.26.1 in transaction mode for the reproduction scripts; started and
+# Postgres 17.11 and PgBouncer 1.26.1 in transaction mode for the reproduction scripts; started and
 # removed by run.sh. Host ports are picked by Docker (run.sh asks `docker compose port`), so the
 # reproductions never collide with a Postgres already running on the machine.
 services:
   postgres:
-    image: postgres:17-alpine
+    # Pinned by tag and digest: the mutable 17-alpine tag moves to every new minor release (17.12 since
+    # 2026-11-12), and the README's expected output was recorded on 17.11.
+    image: postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
     environment:
       # A throwaway server reachable only from 127.0.0.1 and the compose network: no passwords.
       POSTGRES_HOST_AUTH_METHOD: trust

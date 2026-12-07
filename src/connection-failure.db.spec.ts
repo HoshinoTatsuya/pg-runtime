@@ -29,6 +29,12 @@ describeDb('a transaction connection break [requires PG_TEST_URL]', () => {
     database = await createTestDatabase(adminUrl as string, [
       'CREATE TABLE cf (name text PRIMARY KEY)',
       'CREATE TABLE cf_deferred (id integer UNIQUE DEFERRABLE INITIALLY DEFERRED)',
+      // COMMIT of a row here takes 1.5 s on the server: a deferred constraint trigger that sleeps.
+      'CREATE TABLE cf_slow (name text PRIMARY KEY)',
+      `CREATE FUNCTION cf_slow_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN PERFORM pg_sleep(1.5); RETURN NULL; END $$`,
+      `CREATE CONSTRAINT TRIGGER cf_slow_commit AFTER INSERT ON cf_slow
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION cf_slow_commit()`,
     ]);
   });
   afterAll(async () => {
@@ -290,6 +296,50 @@ describeDb('a transaction connection break [requires PG_TEST_URL]', () => {
       await pool.end();
     }
   });
+
+  /**
+   * A slow COMMIT outlives pg's client-side `query_timeout`: the client stops waiting, the server
+   * commits. The socket stays healthy, so the following ROLLBACK runs (after COMMIT finished) and is
+   * answered with warning 25P01, unless `client_min_messages = error` suppresses it. Before 0.12 the
+   * suppressed warning read as "COMMIT never reached the server", and the plain timeout was thrown
+   * for a stored row: a retry would write it twice.
+   */
+  it.each([
+    ['the default client_min_messages', undefined, undefined],
+    [
+      'client_min_messages = error on the connection',
+      '-c client_min_messages=error',
+      'client_min_messages = error',
+    ],
+  ])(
+    'COMMIT outlives query_timeout, the server commits (%s): the outcome is unknown, the row is stored, the connection is reused',
+    async (_name, options, detail) => {
+      const pool = new Pool({ connectionString: database.url, max: 1, query_timeout: 1_000, options });
+      pool.on('error', () => undefined);
+      const name = `slow.${options === undefined ? 'default' : 'error'}`;
+      try {
+        const outcome = await transactionKeepingFailure(drizzle({ client: pool }), async (tx) => {
+          await tx.execute(sql`INSERT INTO cf_slow VALUES (${name})`);
+          return 'committed';
+        }).catch((error: unknown) => error);
+        expect(outcome).toBeInstanceOf(CommitOutcomeUnknownError);
+        expect(((outcome as Error).cause as Error).message).toBe('Query read timeout');
+        if (detail === undefined) {
+          expect((outcome as CommitOutcomeUnknownError).detail).toBeUndefined();
+        } else {
+          expect((outcome as CommitOutcomeUnknownError).detail).toContain(detail);
+        }
+        // Exactly why the plain timeout would be a lie: the transaction is committed.
+        const stored = await pool.query<{ name: string }>('SELECT name FROM cf_slow WHERE name = $1', [name]);
+        expect(stored.rows.map((row) => row.name)).toEqual([name]);
+        // The socket never broke: ROLLBACK was answered, the connection went back to the pool.
+        expect(pool.totalCount).toBe(1);
+        expect(pool.idleCount).toBe(1);
+      } finally {
+        await pool.end();
+      }
+    },
+  );
 
   it('the server rejected COMMIT (a deferred constraint): the outcome is known: the refusal itself goes out, connection healthy', async () => {
     const pool = new Pool({ connectionString: database.url, max: 1 });

@@ -1,6 +1,9 @@
 import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
 
 import { runInvoicing } from '../examples/advisory-locks';
+import { placeOrderFindingOutcome } from '../examples/commit-outcome';
 import { createDb, orders, placeOrder } from '../examples/quick-start';
 import { CLIENT_MISUSE } from './constants/client-misuse.constant';
 import { PoolerIncompatibleError } from './pooler-incompatible.error';
@@ -19,6 +22,15 @@ describeDb('README examples on a real database [requires PG_TEST_URL]', () => {
   beforeAll(async () => {
     database = await createTestDatabase(adminUrl as string, [
       'CREATE TABLE orders (id serial PRIMARY KEY, customer text NOT NULL, total integer NOT NULL)',
+      // COMMIT of a 'slow-…' order takes 1.5 s on the server; 'slow-abort' is then refused at COMMIT.
+      `CREATE FUNCTION orders_slow_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+           IF NEW.customer LIKE 'slow-%' THEN PERFORM pg_sleep(1.5); END IF;
+           IF NEW.customer = 'slow-abort' THEN RAISE EXCEPTION 'refused at COMMIT'; END IF;
+           RETURN NULL;
+         END $$`,
+      `CREATE CONSTRAINT TRIGGER orders_slow_commit AFTER INSERT ON orders
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION orders_slow_commit()`,
       "CREATE TABLE invoices (customer_id integer NOT NULL, state text NOT NULL DEFAULT 'draft')",
       'INSERT INTO invoices (customer_id) VALUES (7), (7), (8)',
       'CREATE TABLE accounts (id integer PRIMARY KEY, balance integer NOT NULL)',
@@ -79,6 +91,35 @@ describeDb('README examples on a real database [requires PG_TEST_URL]', () => {
     const misuse = (outcome as Error).cause;
     expect(misuse).toBeInstanceOf(TransactionClientMisuseError);
     expect((misuse as TransactionClientMisuseError).misuse).toBe(CLIENT_MISUSE.afterEnd);
+  });
+
+  // COMMIT outlives the client's query_timeout (1 s against 1.5 s on the server): its answer is lost, the
+  // package throws CommitOutcomeUnknownError, and the example asks pg_xact_status() what happened.
+  it.each([
+    ['slow-commit', 'committed', 1],
+    ['slow-abort', 'aborted', 0],
+  ])(
+    'commit-outcome: a lost COMMIT answer for %s: pg_xact_status() says %s, rows stored: %d',
+    async (customer, status, stored) => {
+      const pool = new Pool({ connectionString: database.url, max: 2, query_timeout: 1_000 });
+      pool.on('error', () => undefined);
+      try {
+        await expect(
+          placeOrderFindingOutcome({ pool, db: drizzle({ client: pool }) }, customer, 1),
+        ).resolves.toEqual({
+          status,
+        });
+        const { rowCount } = await pool.query('SELECT 1 FROM orders WHERE customer = $1', [customer]);
+        expect(rowCount).toBe(stored);
+      } finally {
+        await pool.end();
+      }
+    },
+  );
+
+  it('commit-outcome: COMMIT answered in time: committed with the id, no status query', async () => {
+    const outcome = await placeOrderFindingOutcome(handle, 'bob', 5);
+    expect(outcome).toEqual({ status: 'committed', id: expect.any(Number) });
   });
 
   it('replace-db-transaction: both updates are committed together, the connection went back to the pool', async () => {

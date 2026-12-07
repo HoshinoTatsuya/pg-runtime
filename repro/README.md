@@ -27,7 +27,7 @@ Needs Node.js >= 24, pnpm, and Docker with compose. `run.sh`:
    loads that line's drizzle-orm (each script checks the version it actually got);
 2. installs [`package-lock.json`](package-lock.json) with `npm ci` (pg 8.23.1, drizzle-orm 0.45.4 and 1.0.0-rc.6,
    exact versions; nothing here touches the library's own dependencies or lockfile);
-3. starts [`compose.yml`](compose.yml): `postgres:17-alpine` and PgBouncer 1.26.1 in transaction mode with one
+3. starts [`compose.yml`](compose.yml): Postgres 17.11 (`postgres:17.11-alpine`, pinned by digest) and PgBouncer 1.26.1 in transaction mode with one
    server connection per database, on ports Docker picks;
 4. runs `NN-*.mjs` one after another, removes the containers, and exits non-zero if any script failed.
 
@@ -59,27 +59,31 @@ Notes:
   for the BEFORE side so you can see what the caller receives; delete that line to see the crash.
 - **05** prints the diagnostic query for a leaked setting,
   `SELECT current_setting('app.tenant_id', true) AS v, (now() = statement_timestamp()) AS own_tx`:
-  `own_tx = true` means the statement runs in its own transaction, so a non-empty `v` is session state left on the
-  server connection (look for `SET` without `LOCAL`); `own_tx = false` means you are inside a transaction somebody did
-  not close. After `withTenant` the neighbour sees `''`, not NULL: `set_config(…, true)` leaves the parameter
+  run as a standalone statement without parameters (the simple query protocol), outside a transaction of your own:
+  with bind parameters Postgres restarts `statement_timestamp()` on Bind and Execute, and `own_tx` comes out false
+  even in the statement's own transaction. Run that way, `own_tx = true` means the statement runs in its own
+  transaction, so a non-empty `v` is session state left on the server connection (look for `SET` without `LOCAL`);
+  `own_tx = false` means the connection already had an open transaction, left by an earlier user of the same pg
+  `Pool` (PgBouncer in transaction mode never hands a server connection with an open transaction to another
+  client). After `withTenant` the neighbour sees `''`, not NULL: `set_config(…, true)` leaves the parameter
   declared with an empty value, which is why RLS policies should use `NULLIF(…, '')`. The refused `SET` went through `tx`,
   so drizzle wrapped it in its `DrizzleQueryError`; the caller still gets `PoolerIncompatibleError` itself, with
   drizzle's error in `queryError`.
 
 ## Expected output
 
-Copied from a run on macOS (Docker Desktop) with package version 0.11.0; CI prints the same apart from the
-compose project name:
+Copied from a run on 2026-12-07 on macOS (Docker Desktop) with package version 0.12.0 and Postgres 17.11; CI prints
+the same apart from the compose project name:
 
 ```text
 $ sh repro/run.sh
 building the package from this checkout
 $ rimraf dist && tsc -p tsconfig.build.json && node scripts/emit-esm-types.cjs
 installing repro/package-lock.json
-starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-94061)
+starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-3392)
 
 [1] A failed BEGIN: 10 failures on a pool of max 10, then one more query
-  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.11.0
+  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.12.0
   BEFORE drizzle db.transaction x10, every BEGIN unanswered (query_timeout 500 ms)
          -> 10/10 failed (DrizzleQueryError (cause: Error: Query read timeout)); connections still checked out: 10/10   [as expected]
   BEFORE then one plain query, db.execute(SELECT 1), with the network healthy again
@@ -93,7 +97,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-9406
   OK
 
 [1] A failed BEGIN: 10 failures on a pool of max 10, then one more query
-  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.11.0
+  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.12.0
   BEFORE drizzle db.transaction x10, every BEGIN unanswered (query_timeout 500 ms)
          -> 10/10 failed (DrizzleQueryError (cause: Error: Query read timeout)); connections still checked out: 0/10   [as expected]
   BEFORE then one plain query, db.execute(SELECT 1), with the network healthy again
@@ -107,7 +111,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-9406
   OK
 
 [2] COMMIT answered with ROLLBACK after the work swallowed a failed statement
-  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.11.0
+  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.12.0
   BEFORE drizzle db.transaction: INSERT, then a failed statement that the work catches
          -> resolved with "order before placed"; rows stored: 0   [as expected]
   AFTER  transactionKeepingFailure, the same work
@@ -117,7 +121,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-9406
   OK
 
 [2] COMMIT answered with ROLLBACK after the work swallowed a failed statement
-  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.11.0
+  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.12.0
   BEFORE drizzle db.transaction: INSERT, then a failed statement that the work catches
          -> resolved with "order before placed"; rows stored: 0   [as expected]
   AFTER  transactionKeepingFailure, the same work
@@ -127,7 +131,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-9406
   OK
 
 [3] The connection is lost after COMMIT was sent
-  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.11.0
+  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.12.0
   BEFORE drizzle db.transaction: INSERT, COMMIT executed, the server's answer lost
          -> rejected: DrizzleQueryError (cause: Error: Client has encountered a connection error and is not queryable); outcome-unknown error: no; server answered COMMIT with "COMMIT"; rows stored: 1   [as expected]
   AFTER  transactionKeepingFailure, the same break
@@ -139,7 +143,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-9406
   OK
 
 [3] The connection is lost after COMMIT was sent
-  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.11.0
+  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.12.0
   BEFORE drizzle db.transaction: INSERT, COMMIT executed, the server's answer lost
          -> rejected: DrizzleQueryError (cause: Error: Connection terminated unexpectedly); outcome-unknown error: no; server answered COMMIT with "COMMIT"; rows stored: 1   [as expected]
   AFTER  transactionKeepingFailure, the same break
@@ -151,7 +155,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-9406
   OK
 
 [4] Nested transaction on the same pool, 5 concurrent callers, pool max 5
-  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.11.0
+  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.12.0
   BEFORE drizzle db.transaction calling db.transaction inside, 5 callers at once
          -> none of 5 settled after 3000 ms; connections checked out: 5/5, callers waiting for a connection: 5   [as expected]
   AFTER  transactionKeepingFailure inside transactionKeepingFailure (default nested: refuse)
@@ -161,7 +165,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-9406
   OK
 
 [4] Nested transaction on the same pool, 5 concurrent callers, pool max 5
-  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.11.0
+  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.12.0
   BEFORE drizzle db.transaction calling db.transaction inside, 5 callers at once
          -> none of 5 settled after 3000 ms; connections checked out: 5/5, callers waiting for a connection: 5   [as expected]
   AFTER  transactionKeepingFailure inside transactionKeepingFailure (default nested: refuse)
@@ -171,7 +175,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-9406
   OK
 
 [5] Session SET behind PgBouncer (transaction mode, one server connection)
-  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.11.0
+  drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.12.0
   BEFORE instance A: db.transaction with SET app.tenant_id = 'tenant-a'; then instance B runs the diagnostic query
          -> B sees v = 'tenant-a', own_tx = true -> session state left on the server connection by A   [as expected]
   AFTER  the same work in transactionKeepingFailure(..., { transactionPooler: true })
@@ -181,7 +185,7 @@ starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-9406
   OK
 
 [5] Session SET behind PgBouncer (transaction mode, one server connection)
-  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.11.0
+  drizzle-orm 1.0.0-rc.6, @hoshinotatsuya/pg-runtime 0.12.0
   BEFORE instance A: db.transaction with SET app.tenant_id = 'tenant-a'; then instance B runs the diagnostic query
          -> B sees v = 'tenant-a', own_tx = true -> session state left on the server connection by A   [as expected]
   AFTER  the same work in transactionKeepingFailure(..., { transactionPooler: true })

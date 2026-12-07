@@ -5,6 +5,54 @@ All notable changes to `@hoshinotatsuya/pg-runtime` are documented here. The for
 [Semantic Versioning](https://semver.org/) with the pre-1.0 convention: a **minor** bump may break the API,
 a **patch** bump never does. Every breaking release has a "Migration" subsection.
 
+## [0.12.0] - 2026-12-07
+
+### Fixed
+
+- **A committed transaction was reported as an ordinary failure when `client_min_messages = error`.** After COMMIT
+  without a server answer (a broken connection, or pg's client-side `query_timeout` on a slow COMMIT) the package
+  sends ROLLBACK on the same connection and treats "succeeded without warning 25P01" as "COMMIT never reached the
+  server", throwing the original failure. With `client_min_messages = error` (set on a role, a database or the
+  connection) the warning is never sent, so a COMMIT the server had executed was reported as the plain timeout, and a
+  caller that retries failed transactions wrote it twice. Measured on Postgres 17.11 with a deferred trigger that makes
+  COMMIT take 450 ms and `query_timeout: 300`. The ROLLBACK now goes in one message with
+  `SELECT current_setting('client_min_messages')`; when that level suppresses warnings, or cannot be read, the outcome
+  is `CommitOutcomeUnknownError`. Spec on a real database on both drizzle lines (`src/connection-failure.db.spec.ts`,
+  a slow COMMIT outliving `query_timeout`, with the default level and with `error`).
+
+### Changed
+
+- **(breaking, message text only)** `CommitOutcomeUnknownError`'s message no longer says that the connection broke:
+  it says that COMMIT was sent and its answer did not arrive (the connection broke or the client timed out). In the
+  timeout case the connection is healthy and goes back to the pool, which the old text contradicted. The new
+  `detail` field says why the package could not tell the outcome (`client_min_messages = error`), when it knows.
+- README (English and Russian): a section "When COMMIT's answer is lost" with what the package can prove and a
+  `pg_xact_status()` recipe for finding out the outcome (`examples/commit-outcome.ts`, run by the test suite on both
+  drizzle lines against a COMMIT slower than `query_timeout`: once committed, once refused at COMMIT); the `query_timeout` limit names its side effects
+  (client-side only, the server keeps running the statement) and its companions (`statement_timeout`, keepalive);
+  savepoints are subtransactions (more than 64 overflow the per-backend cache); the diagnostic query for a leaked
+  setting holds only over the simple query protocol and outside your own transaction, and its `own_tx = false`
+  points at your own pool (PgBouncer never hands an open transaction to another client); the pooler section names
+  the parameters PgBouncer does track and `server_reset_query_always`; PostgreSQL 19 is named as not tested yet; the
+  `db.transaction` table cites issue #1687 (closed by the drizzle team) for the nested call and no longer calls a
+  lost COMMIT answer a drizzle defect.
+- `bench/capacity.cjs`: rounds with the variant order shuffled per round and concurrency (seeded, printed), 30 s
+  cells after 2 s of warm-up on an emptied table, a summary with the median and the lowest and highest round,
+  `BENCH_LINE` to run against the drizzle-orm 0.45.4 / 1.0.0-rc.6 lines of `repro/`, `BENCH_FIRST_ROUND` to run each
+  round as its own process, and `--summary <outputs>` to summarize saved rounds. The README's cost section now comes
+  from five rounds per drizzle line (2026-12-07; raw output in `bench/results/2026-12-07/`), says that the
+  `transactionPooler` rows are measured without PgBouncer, names the `pg_locks` reads of the state check (keep it off
+  the hot paths of a loaded database), and explains why the transaction timeouts cost a round trip of their own.
+- `repro/compose.yml`: Postgres pinned by tag and digest to 17.11 (`postgres:17.11-alpine@sha256:…`; the mutable
+  `17-alpine` tag already points at 17.12);
+  `repro/README.md` regenerated from a run of 0.12.0.
+
+### Migration
+
+- Code that matched `CommitOutcomeUnknownError`'s message text must match the class (as the README always
+  advised). Code that relied on "no 25P01 means not committed" under `client_min_messages = error` now gets
+  `CommitOutcomeUnknownError` for those cases, as it should have.
+
 ## [0.11.1] - 2026-12-07
 
 Documentation only: no code changes.

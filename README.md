@@ -37,7 +37,7 @@ export const transfer = (from: number, to: number, amount: number) =>
 
 | Instead of pg-runtime | What it does better | What it leaves to you |
 |---|---|---|
-| drizzle's own `db.transaction` | no extra dependency; works with every drizzle driver, not only node-postgres; drizzle-orm 1.0 fixed four of the seven defects below | 0.45: all seven defects below; 1.0: a COMMIT answered with ROLLBACK resolves as success, a break after COMMIT is not reported as "outcome unknown", a nested call on the same pool waits for a second connection |
+| drizzle's own `db.transaction` | no extra dependency; works with every drizzle driver, not only node-postgres; drizzle-orm 1.0 fixed four of the seven failure paths below | 0.45: all seven failure paths below; 1.0: a COMMIT answered with ROLLBACK resolves as success (a drizzle issue, #6572); a COMMIT whose answer was lost is an ordinary error (true of any client that only waits for COMMIT's answer); a nested call on the same pool waits for a second connection (a usage mistake that drizzle does not report, #1687) |
 | hand-written `pool.connect()` + `BEGIN` / `COMMIT` / `ROLLBACK`, as in the [node-postgres docs](https://node-postgres.com/features/transactions) | no dependency, every line in your code | that example calls `client.release()` without an argument even after ROLLBACK failed (a truthy argument [destroys the client](https://node-postgres.com/apis/pool); without one pg-pool drops the client only if it already knows its socket is gone), attaches no `'error'` listener to the checked-out client and does not look at what COMMIT answered; you get a raw `PoolClient`, not a drizzle `tx` |
 | the transaction API of a driver other than node-postgres (postgres.js, Neon serverless, PGlite) | it is the only option there | everything in this README: this package works only with a node-postgres `Pool` and drizzle-orm 0.45 or 1.0 |
 
@@ -51,13 +51,13 @@ devDependency here. The Upstream column is the state of the issues and pull requ
 
 | `db.transaction` | drizzle-orm 0.45.4 | drizzle-orm 1.0.0-rc.6 | Upstream | `transactionKeepingFailure` |
 |---|---|---|---|---|
-| a failed BEGIN | the connection is never returned to the pool: `max` such failures hang every database call | fixed: the connection is destroyed | issues [#6341](https://github.com/drizzle-team/drizzle-orm/issues/6341), [#6114](https://github.com/drizzle-team/drizzle-orm/issues/6114) (closed, fixed in 1.0.0-rc.5), [#6622](https://github.com/drizzle-team/drizzle-orm/issues/6622) (the destroy, 1.0.0-rc.6); for 0.45: PRs [#6242](https://github.com/drizzle-team/drizzle-orm/pull/6242), [#6348](https://github.com/drizzle-team/drizzle-orm/pull/6348) (both open) | the connection is destroyed |
+| a failed BEGIN | the connection is never returned to the pool: `max` such failures hang every database call | fixed: the connection is destroyed | issues [#6341](https://github.com/drizzle-team/drizzle-orm/issues/6341), [#6114](https://github.com/drizzle-team/drizzle-orm/issues/6114) (closed, fixed in 1.0.0-rc.5), [#6622](https://github.com/drizzle-team/drizzle-orm/issues/6622) (the destroy: fixed in 1.0.0-rc.6 per its release notes; the issue is still open); for 0.45: PRs [#6242](https://github.com/drizzle-team/drizzle-orm/pull/6242), [#6348](https://github.com/drizzle-team/drizzle-orm/pull/6348) (both open) | the connection is destroyed |
 | a COMMIT failure followed by a failed ROLLBACK | the ROLLBACK failure is thrown, the COMMIT failure is lost | fixed: the COMMIT failure is thrown | 1.0.0-rc.5 release notes; for 0.45: PR [#6348](https://github.com/drizzle-team/drizzle-orm/pull/6348) (open) | the original failure, or `CommitOutcomeUnknownError` (next rows) |
 | a connection whose ROLLBACK failed | goes back to the pool as healthy while its socket still looks open (for example after a client-side `query_timeout`); pg-pool drops it only if the client already knows its socket is gone | fixed: released with the error, the pool destroys it | issues [#6114](https://github.com/drizzle-team/drizzle-orm/issues/6114), [#6341](https://github.com/drizzle-team/drizzle-orm/issues/6341) (closed, fixed in 1.0.0-rc.5); for 0.45: PR [#6120](https://github.com/drizzle-team/drizzle-orm/pull/6120) (open) | destroyed |
 | the server closes the session while the work waits (`idle_in_transaction_session_timeout`, failover) | no `'error'` listener on the checked-out client: the unhandled `'error'` event crashes the process | fixed while the transaction runs: a listener records the break; the client is held until the callback settles | issue [#6437](https://github.com/drizzle-team/drizzle-orm/issues/6437) (closed, fixed in 1.0.0-rc.5); the held client: [#6701](https://github.com/drizzle-team/drizzle-orm/issues/6701) (open) | `TransactionConnectionLostError` with the server's cause, once the work returns; until then the client is held here too (see [Limits](#guarantees--limits)) |
 | COMMIT answered with ROLLBACK (the work caught a failed query) | resolves as success, nothing is stored | the same | issue [#6572](https://github.com/drizzle-team/drizzle-orm/issues/6572) (open), PR [#6574](https://github.com/drizzle-team/drizzle-orm/pull/6574) (open) | `CommitRolledBackError` |
-| the connection is lost after COMMIT was sent | a plain failure | the same | none found | `CommitOutcomeUnknownError`: "may be committed", never retried |
-| a nested `db.transaction` on the same pool | waits for a second connection: with `max` concurrent callers the pool deadlocks | the same | none found | `NestedTransactionError`, or a savepoint on request |
+| COMMIT's answer is lost (the connection breaks, or `query_timeout` fires on a slow COMMIT) | a plain failure | the same | not a drizzle defect: any client that only waits for COMMIT's answer reports it this way | `CommitOutcomeUnknownError`: "may be committed", never retried ([when COMMIT's answer is lost](#when-commits-answer-is-lost)) |
+| a nested `db.transaction` on the same pool | waits for a second connection: with `max` concurrent callers the pool deadlocks | the same | issue [#1687](https://github.com/drizzle-team/drizzle-orm/issues/1687), closed on 2026-09-24 by the drizzle team as a driver-level pool deadlock: "Nothing can be done about it on drizzle side" | `NestedTransactionError`, or a savepoint on request |
 
 Under drizzle-orm 1.0 the package is still needed for the last three rows and for everything below.
 
@@ -82,7 +82,8 @@ the pooler. One command: `sh repro/run.sh`.
 - Nested calls on the same pool are refused or become savepoints, never a pool deadlock
   ([Raw SQL and savepoints](#raw-sql-and-savepoints)).
 
-Everything is tested against a real Postgres (15–18) and a real PgBouncer, on drizzle-orm 0.45 and 1.0.
+Everything is tested against a real Postgres (15–18; 19 is not tested yet) and a real PgBouncer, on drizzle-orm
+0.45 and 1.0.
 
 ## Contents
 
@@ -151,7 +152,7 @@ export async function placeOrder(db: Db, customer: string, total: number): Promi
     });
   } catch (error) {
     if (error instanceof CommitOutcomeUnknownError) {
-      // The connection broke after COMMIT was sent: the order MAY be stored.
+      // COMMIT was sent and its answer never came (a broken connection or query_timeout): the order MAY be stored.
       // Look it up by a business key before trying again.
     }
     throw error;
@@ -162,6 +163,81 @@ export async function placeOrder(db: Db, customer: string, total: number): Promi
 That is all you need for the common case: pass the drizzle database (it must be built over a `Pool`), do the work
 with `tx`, and handle `CommitOutcomeUnknownError` wherever "maybe committed" matters. Without options there are
 no retries and no extra queries: BEGIN, your work, COMMIT.
+
+### When COMMIT's answer is lost
+
+COMMIT was sent and its answer did not arrive: the connection broke, or pg's client-side `query_timeout` fired while
+the server was still executing a slow COMMIT (deferred triggers, synchronous replication, a stalled disk). The lost
+answer cannot tell whether the transaction committed. The package decides only what it can prove:
+
+- the server answered COMMIT with an error (a deferred constraint, `40001` at commit): that error, nothing written;
+- the connection is still usable, and a ROLLBACK sent right after succeeds without warning 25P01 ("there is no
+  transaction in progress"): the transaction was still open, COMMIT never ran, and you get the original failure. The
+  same message reads `client_min_messages`: with `error` (a role, database or connection setting) the warning is
+  never sent, so its absence proves nothing, and that case is `CommitOutcomeUnknownError` with a `detail` saying so
+  (0.11 treated it as "never ran", tested since 0.12.0 in
+  [`src/connection-failure.db.spec.ts`](src/connection-failure.db.spec.ts));
+- anything else: `CommitOutcomeUnknownError`, never retried. The connection is destroyed when it is broken; after a
+  client-side timeout followed by a clean ROLLBACK it goes back to the pool.
+
+The package does not find out the outcome for you. Postgres can: record the transaction id in the work and ask
+[`pg_xact_status()`](https://www.postgresql.org/docs/17/functions-info.html) about it on another connection
+(`committed`, `aborted`, `in progress`; prepared transactions show as `in progress`, and NULL once the id is too old
+for the server to remember). `pg_current_xact_id()` assigns an id if the transaction has none yet, so call it only
+where the answer matters. The test suite runs this example against a COMMIT slower than `query_timeout`, once
+committed and once refused at COMMIT ([`src/examples.db.spec.ts`](src/examples.db.spec.ts)):
+
+<!-- example: examples/commit-outcome.ts -->
+```ts
+import { CommitOutcomeUnknownError, transactionKeepingFailure } from '@hoshinotatsuya/pg-runtime';
+import { sql } from 'drizzle-orm';
+
+import { type createDb, orders } from './quick-start';
+
+type Handle = ReturnType<typeof createDb>;
+
+/** What Postgres remembers about a transaction: `pg_xact_status()`, or `unknown` once the id is too old. */
+export type OrderOutcome =
+  | { status: 'committed'; id?: number }
+  | { status: 'aborted' | 'in progress' | 'unknown' };
+
+export async function placeOrderFindingOutcome(
+  { db, pool }: Handle,
+  customer: string,
+  total: number,
+): Promise<OrderOutcome> {
+  let xid: string | undefined;
+  try {
+    const id = await transactionKeepingFailure(db, async (tx) => {
+      // Assigns the transaction id now (the INSERT would anyway) and keeps it outside the transaction.
+      const { rows } = await tx.execute<{ xid: string }>(sql`SELECT pg_current_xact_id()::text AS xid`);
+      xid = rows[0]?.xid;
+      const [row] = await tx.insert(orders).values({ customer, total }).returning({ id: orders.id });
+      if (row === undefined) {
+        throw new Error('INSERT … RETURNING returned no row');
+      }
+      return row.id;
+    });
+    return { status: 'committed', id };
+  } catch (error) {
+    if (!(error instanceof CommitOutcomeUnknownError) || xid === undefined) {
+      throw error;
+    }
+    // Asked on any connection of the pool: the one COMMIT went out on may be gone.
+    const { rows } = await pool.query<{ status: string | null }>(
+      'SELECT pg_xact_status($1::xid8) AS status',
+      [xid],
+    );
+    const status = rows[0]?.status;
+    // committed: do not write it again; aborted: nothing stored, safe to retry;
+    // in progress: COMMIT is still running (or the transaction is prepared), ask again later.
+    if (status === 'committed' || status === 'aborted' || status === 'in progress') {
+      return { status };
+    }
+    return { status: 'unknown' };
+  }
+}
+```
 
 ## API
 
@@ -461,7 +537,11 @@ kept. The snapshot is taken once per connection in the same message as BEGIN, so
 ### Behind a transaction pooler
 
 Behind PgBouncer or Odyssey in **transaction mode** a server connection goes to another client after every
-transaction, and any session state left on it goes along. `transactionPooler: true` adds two lines of defence:
+transaction, and session state the pooler does not track goes along. PgBouncer restores only the parameters it
+tracks (`application_name`, `client_encoding`, `DateStyle`, `TimeZone`, `search_path` on Postgres 18 and a few more,
+plus `track_extra_parameters`); custom `app.*` parameters, `statement_timeout`, `work_mem` and the rest stay on the
+server connection. `server_reset_query_always = 1` makes PgBouncer run `DISCARD ALL` after every transaction: the
+leak becomes a loss of state for every client, at the price of one more statement per transaction. `transactionPooler: true` adds two lines of defence:
 
 1. **Before sending, by query text** — `PoolerIncompatibleError` (`problems: string[]`), the query never reaches
    the server: `SET`/`RESET` without `LOCAL` (including `SET ROLE`, `SET SESSION AUTHORIZATION`), `LISTEN`/
@@ -539,10 +619,16 @@ export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
 ```
 
 **Finding a leaked setting.** Where a wrong value shows up, run
-`SELECT current_setting('app.tenant_id', true) AS v, (now() = statement_timestamp()) AS own_tx`.
+`SELECT current_setting('app.tenant_id', true) AS v, (now() = statement_timestamp()) AS own_tx`
+as a standalone statement without parameters, outside any transaction of your own (psql, or `pool.query(text)` with
+no values). It relies on the simple query protocol: with bind parameters (the extended protocol: Parse, Bind,
+Execute) Postgres restarts `statement_timestamp()` on each message, so `own_tx` comes out false even in a
+transaction of its own; inside your own `BEGIN` it is false by definition. Run that way:
 `own_tx = true`: the statement runs in its own transaction, so a non-empty `v` is session state left on the server
-connection (look for `SET` without `LOCAL`); `own_tx = false`: you are inside a transaction somebody did not close
-(look for a missing `COMMIT`). [`repro/05-pooler-session-set.mjs`](repro/05-pooler-session-set.mjs) shows the
+connection (look for `SET` without `LOCAL`); `own_tx = false`: the connection you were given already had an open
+transaction, left by an earlier user of your own pool (look for a missing `COMMIT` or a leaked BEGIN). PgBouncer in
+transaction mode never hands a server connection with an open transaction to another client, so behind it the open
+transaction is still your own pool's. [`repro/05-pooler-session-set.mjs`](repro/05-pooler-session-set.mjs) shows the
 first case behind PgBouncer.
 
 What the guards do **not** catch (documented so nobody relies on it):
@@ -558,10 +644,12 @@ What the guards do **not** catch (documented so nobody relies on it):
 - connect-handler `SET`s of parameters the pooler does not track (`statement_timeout`, `work_mem`, `search_path`
   below Postgres 18) stay on the server connection — set them per role/database or per transaction.
 
-Cost: the state check adds no round trips, but its two snapshots cost server time. In two runs on 2026-12-07 (one
-INSERT per transaction, conditions in [Cost](#cost)) the median transaction with one caller went from 0.41 ms to
-1.58–1.64 ms, and what remained was a quarter of `db.transaction`'s throughput with one caller and 38–42% with 10 or
-50 (leaving out the outlier named there). The text filter alone (`sessionStateCheck: false`) came out within the run-to-run noise.
+Cost: the state check adds no round trips, but its two snapshots cost server time. In five rounds per drizzle line on
+2026-12-07 (one INSERT per transaction, conditions in [Cost](#cost)) the median transaction with one caller went from
+0.43 ms to 1.77–1.81 ms, and what remained was a quarter of `db.transaction`'s throughput with one caller and about a
+third with 10 or 50. The snapshots read `pg_locks`, which costs every session on a busy server: keep the check off the
+hot paths of a loaded database. The text filter alone (`sessionStateCheck: false`) came out within the round-to-round
+noise.
 
 ### `poolStats(pool | db)`
 
@@ -585,7 +673,7 @@ outlived the work) still rejects with drizzle's error, the package's one in its 
 | Class | When | Fields | Retried |
 |---|---|---|---|
 | `CommitRolledBackError` | the server answered COMMIT with ROLLBACK (the work swallowed a failed query) | — | no |
-| `CommitOutcomeUnknownError` | the connection broke after COMMIT was sent: **may be committed** | `cause` | never |
+| `CommitOutcomeUnknownError` | COMMIT was sent and its answer did not arrive (the connection broke or `query_timeout` fired): **may be committed** ([details](#when-commits-answer-is-lost)) | `cause`, `detail` (why the package could not tell, when it knows) | never |
 | `TransactionConnectionLostError` | the server closed the session during the transaction (thrown once the work returns) | `stage`, `cause`, `workError` | only if lost before the work started, with `retry.on: ['connection-before-work']` |
 | `AdvisoryLockLostError` | session lost during `withSessionAdvisoryLock` work | `lock`, `stage`, `cause`, `workError` | no |
 | `TransactionLeftOpenError` | `withSessionAdvisoryLock` work left a transaction open or aborted | `lock`, `cause` | no |
@@ -626,7 +714,15 @@ Guaranteed (each item has a test on a real database, and the test was shown to f
 Limits:
 
 - **Set `query_timeout` on the pool.** BEGIN and COMMIT, like the work's queries, have no ceiling of their own; on a
-  frozen network only pg's `query_timeout` bounds them (without it a call hangs until the OS TCP timeout).
+  frozen network only pg's `query_timeout` bounds them (without it a call hangs until the OS TCP timeout). It is a
+  client-side timer for every query, the work's included: the server keeps running the statement, and the
+  connection stays busy until it ends. Set it above your slowest legitimate query (or per query), pair it with a
+  server-side `statement_timeout` and TCP keepalive (`keepAlive`), and expect a COMMIT slower than it to come out as
+  `CommitOutcomeUnknownError`.
+- **Savepoints are subtransactions.** `nested: 'savepoint'` and drizzle's `tx.transaction()` each open one; more than
+  64 in one transaction overflow the per-backend cache (`PGPROC_MAX_CACHED_SUBXIDS` in Postgres'
+  `src/include/storage/proc.h`) and slow down visibility checks on a busy server. Where `INSERT … ON CONFLICT DO
+  NOTHING` does the job, it needs no savepoint.
 - `COMMIT; BEGIN` inside the work is not detected: our COMMIT closes the second transaction.
 - Detecting manual `COMMIT`/`ROLLBACK` relies on warning 25P01; with `client_min_messages = error` on the role it
   is not visible.
@@ -643,43 +739,73 @@ Limits:
 
 ## Cost
 
-Transactions per second, two runs of [`bench/capacity.cjs`](bench/capacity.cjs) on 2026-12-07, run 1 / run 2:
+Transactions per second, [`bench/capacity.cjs`](bench/capacity.cjs) on 2026-12-07: the median of five rounds, in
+brackets the lowest and highest round. Raw output of every round and the summaries:
+[`bench/results/2026-12-07/`](bench/results/2026-12-07/).
 
-| | 1 caller | 10 callers | 50 callers |
+| drizzle-orm 0.45.4 | 1 caller | 10 callers | 50 callers |
 |---|---|---|---|
-| drizzle `db.transaction` | 2,367 / 2,340 | 7,315 / 5,258 | 7,199 / 7,608 |
-| `transactionKeepingFailure` | 2,247 / 2,406 | 7,661 / 6,474 | 7,722 / 7,116 |
-| + 3 transaction timeouts | 1,694 / 1,827 | 5,753 / 5,801 | 5,916 / 5,626 |
-| + `transactionPooler`, text filter only | 2,367 / 2,131 | 7,026 / 7,302 | 7,095 / 7,100 |
-| + `transactionPooler` with the state check | 585 / 592 | 3,045 / 2,660 | 2,919 / 2,865 |
-| + `resetSession` (defaults) | 1,791 / 1,811 | 5,485 / 6,092 | 6,127 / 5,988 |
-| + `resetSession` (connect baseline) | 1,454 / 1,830 | 5,521 / 5,771 | 5,536 / 5,430 |
+| drizzle `db.transaction` | 2,077 (1,837–2,125) | 5,964 (5,208–6,213) | 5,932 (4,910–6,303) |
+| `transactionKeepingFailure` | 2,047 (1,818–2,121) | 6,160 (5,529–6,424) | 6,045 (5,257–6,322) |
+| + 3 transaction timeouts | 1,568 (1,423–1,609) | 4,573 (3,905–4,865) | 4,415 (4,071–4,916) |
+| + `transactionPooler`, text filter only | 2,030 (1,921–2,133) | 6,035 (5,430–6,240) | 5,870 (5,256–6,251) |
+| + `transactionPooler` with the state check | 518 (430–536) | 2,137 (2,056–2,171) | 2,120 (1,929–2,221) |
+| + `resetSession` (defaults) | 1,578 (1,497–1,647) | 4,708 (4,348–4,787) | 4,483 (4,043–4,917) |
+| + `resetSession` (connect baseline) | 1,560 (1,254–1,623) | 4,577 (3,641–4,711) | 4,427 (4,222–4,562) |
+
+| drizzle-orm 1.0.0-rc.6 | 1 caller | 10 callers | 50 callers |
+|---|---|---|---|
+| drizzle `db.transaction` | 2,100 (1,935–2,160) | 5,896 (5,216–6,375) | 5,985 (5,708–6,338) |
+| `transactionKeepingFailure` | 2,122 (1,942–2,144) | 5,864 (5,406–6,391) | 6,266 (5,548–6,413) |
+| + 3 transaction timeouts | 1,566 (1,167–1,634) | 4,275 (3,929–4,860) | 4,401 (4,242–4,815) |
+| + `transactionPooler`, text filter only | 1,875 (1,712–2,204) | 5,598 (4,990–6,260) | 5,615 (5,104–6,193) |
+| + `transactionPooler` with the state check | 512 (480–574) | 2,019 (1,803–2,120) | 2,039 (1,666–2,228) |
+| + `resetSession` (defaults) | 1,593 (1,316–1,633) | 4,211 (4,045–4,804) | 4,312 (4,282–4,909) |
+| + `resetSession` (connect baseline) | 1,545 (1,200–1,585) | 4,328 (3,958–4,698) | 4,286 (3,775–4,691) |
 
 Conditions: an Apple M4 laptop (macOS, Docker 29.9.3 in Docker Desktop), Node.js 24.22.1, Postgres 17.11 in Docker
-connected directly (no pooler), pg-runtime 0.11.0, drizzle-orm 0.45.2 and pg 8.18.0 (the repository's
-devDependencies), a pool of 10, one INSERT per transaction, 3,000 transactions per cell after 500 for warm-up. The
-`resetSession` rows use a pool whose connect handler sets `search_path`, `TimeZone` and `application_name`.
+connected directly: **no PgBouncer, also for the `transactionPooler` rows**, which measure the package's own work (the
+text filter, the state snapshots), not a pooler. pg-runtime 0.12.0 with pg 8.23.1 and the drizzle-orm lines of
+`repro/` (`BENCH_LINE`), a pool of 10, one INSERT per transaction. Every round measures every variant for 30 s after
+2 s of warm-up on an emptied table, in an order shuffled per round and concurrency (seeded, printed); each round is
+a separate process, and the two lines took turns. The `resetSession` rows use a pool whose connect handler sets
+`search_path`, `TimeZone` and `application_name`.
 
-The runs differ from each other: with 10 callers `db.transaction` itself came out 28% lower in run 2 than in run 1
-(5,258 against 7,315). So read the table as ranges, not as exact numbers:
+The lowest and highest round of one cell differ by 17% at the median and by up to 30%, so read the table as ranges:
 
-- The wrapper and the pooler text filter came out within 10% of `db.transaction` in both directions, leaving out
-  that outlier. Their cost is not visible in this measurement.
-- Three timeouts and `resetSession` each add one query per transaction and cost 15–39% of the throughput of a
-  one-INSERT transaction, leaving out the same outlier. A transaction with more work pays the same one query, so a
-  smaller share; that was not measured.
-- The session state check is the expensive one: the median transaction with one caller went from 0.41 ms to
-  1.58–1.64 ms, and what remained was a quarter of the throughput with one caller and 38–42% with 10 or 50. Where
-  that is too much, `sessionStateCheck: false` keeps the text filter alone.
+- The wrapper came out within 5% of `db.transaction` in both directions on both lines, with overlapping rounds. Its
+  cost is not visible in this measurement.
+- The pooler text filter alone: within 2% on 0.45.4, 5–11% lower on 1.0.0-rc.6, rounds overlapping. If it costs
+  something, it is less than about a tenth of a one-INSERT transaction.
+- Three timeouts and `resetSession` each add one query per transaction and left 71–79% of the throughput. A
+  transaction with more work pays the same one query, so a smaller share; that was not measured.
+- The session state check is the expensive one: the median transaction with one caller went from 0.43 ms to
+  1.77–1.81 ms, and what remained was a quarter of the throughput with one caller (24–25%) and about a third with 10
+  or 50 (34–36%). Where that is too much, `sessionStateCheck: false` keeps the text filter alone.
 - Above the pool's `max`, transactions queue for connections.
 
-Reproduce with `pnpm build && scripts/with-postgres.sh node bench/capacity.cjs`; expect your own machine and run to
-differ.
+What an idle laptop database cannot show:
+
+- The state check reads catalog views twice per transaction, `pg_locks` among them. Postgres warns that locking the
+  lock manager "could have some impact on database performance if this view is very frequently accessed"
+  ([`pg_locks`](https://www.postgresql.org/docs/17/view-pg-locks.html)): on a busy server that cost lands on every
+  session, not only on this client. Keep the check for tests, staging and low-rate paths; on the hot paths of a loaded
+  database use `sessionStateCheck: false`.
+- Why three timeouts cost a round trip while the snapshots do not: the timeouts go as `set_config($1, $2, true)` with
+  bind parameters (the extended protocol), and only the simple query protocol carries several statements in one
+  message, without parameters. The package does not splice option values into SQL text, so the settings are a query
+  of their own; the snapshots are constant SQL and ride along with BEGIN and COMMIT.
+
+Reproduce: `sh repro/run.sh` (installs both drizzle lines with this checkout's build), then
+`BENCH_LINE=repro/lines/drizzle-0.45 scripts/with-postgres.sh node bench/capacity.cjs` (or `drizzle-1.0`; without
+`BENCH_LINE` it measures `dist/` with the repository's devDependencies) and
+`node bench/capacity.cjs --summary <outputs>`. Expect your own machine and run to differ.
 
 ## Compatibility
 
 - Node.js ≥ 24.
-- Postgres 15, 16, 17, 18 (the full suite runs on each, with PgBouncer 1.26.1 in front).
+- Postgres 15, 16, 17, 18 (the full suite runs on each, with PgBouncer 1.26.1 in front). PostgreSQL 19 (released
+  2026-11-19) is not tested yet.
 - drizzle-orm `>=0.45.2 <0.46` and `>=1.0.0-rc.6 <2` (the full suite and the typecheck run against 0.45.2 and
   1.0.0-rc.6; differences in [Requirements](#requirements)), pg `^8.18.0`, TypeScript 5.9 – 7 (the consumer matrix
   covers `commonjs`, `node16`, `nodenext`, `bundler` + ESM, `nodenext` + ESM, latest drizzle-orm/pg, TypeScript 7;

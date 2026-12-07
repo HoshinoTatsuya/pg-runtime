@@ -58,8 +58,23 @@ describe('failure classification', () => {
     const rejected = server('ERROR', '23505');
     const dropped = new Error('Connection terminated unexpectedly');
     expect(commitFailure(rejected, { ok: false, error: new Error('x') })).toBe(rejected);
-    expect(commitFailure(dropped, { ok: true, notices: [] })).toBe(dropped);
-    const afterNoTransaction = commitFailure(dropped, { ok: true, notices: ['25P01'] });
+    const level = (value: unknown): unknown[] => [{ command: 'ROLLBACK' }, { rows: [{ level: value }] }];
+    expect(commitFailure(dropped, { ok: true, notices: [], result: level('notice') })).toBe(dropped);
+    expect(commitFailure(dropped, { ok: true, notices: [], result: level('WARNING') })).toBe(dropped);
+    // No 25P01, but the level suppresses warnings, or could not be read: not a proof, unknown.
+    const suppressed = commitFailure(dropped, { ok: true, notices: [], result: level('error') });
+    expect(suppressed).toBeInstanceOf(CommitOutcomeUnknownError);
+    expect((suppressed as CommitOutcomeUnknownError).detail).toContain('client_min_messages = error');
+    for (const result of [undefined, [{ command: 'ROLLBACK' }], level(undefined), level(3)]) {
+      expect(commitFailure(dropped, { ok: true, notices: [], result })).toBeInstanceOf(
+        CommitOutcomeUnknownError,
+      );
+    }
+    const afterNoTransaction = commitFailure(dropped, {
+      ok: true,
+      notices: ['25P01'],
+      result: level('notice'),
+    });
     expect(afterNoTransaction).toBeInstanceOf(CommitOutcomeUnknownError);
     expect((afterNoTransaction as Error).cause).toBe(dropped);
     expect(commitFailure(dropped, { ok: false, error: new Error('not queryable') })).toBeInstanceOf(

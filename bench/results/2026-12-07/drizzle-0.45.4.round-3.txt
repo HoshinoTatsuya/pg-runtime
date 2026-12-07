@@ -1,0 +1,52 @@
+# Node.js 24.22.1, drizzle-orm 0.45.4, pg 8.23.1, @hoshinotatsuya/pg-runtime 0.12.0, Postgres 17.11, connected directly (no pooler)
+# rounds 3-3, 30 s per cell after 2 s of warm-up, pool max 10
+## round 3, concurrency 1: 2 3 6 7 1 4 5
+transactionKeepingFailure: 2092/s, p50 0.43 ms, p99 1.22 ms, 62763 transactions
+transactionKeepingFailure + 3 timeouts: 1568/s, p50 0.57 ms, p99 1.61 ms, 47039 transactions
+resetSession, pool with connect: defaults: 1578/s, p50 0.56 ms, p99 1.83 ms, 47351 transactions
+resetSession, pool with connect: connect: 1623/s, p50 0.57 ms, p99 1.34 ms, 48684 transactions
+drizzle db.transaction (baseline): 2110/s, p50 0.43 ms, p99 1.19 ms, 63312 transactions
+transactionKeepingFailure + transactionPooler: 526/s, p50 1.73 ms, p99 3.50 ms, 15786 transactions
+transactionKeepingFailure + transactionPooler without the check: 2089/s, p50 0.43 ms, p99 1.12 ms, 62667 transactions
+## round 3, concurrency 10: 2 4 1 3 6 5 7
+transactionKeepingFailure: 6235/s, p50 1.50 ms, p99 3.41 ms, 187066 transactions
+transactionKeepingFailure + transactionPooler: 2138/s, p50 4.43 ms, p99 9.57 ms, 64153 transactions
+drizzle db.transaction (baseline): 6165/s, p50 1.51 ms, p99 3.57 ms, 184964 transactions
+transactionKeepingFailure + 3 timeouts: 4587/s, p50 2.05 ms, p99 4.36 ms, 137605 transactions
+resetSession, pool with connect: defaults: 4708/s, p50 1.99 ms, p99 4.47 ms, 141247 transactions
+transactionKeepingFailure + transactionPooler without the check: 6035/s, p50 1.54 ms, p99 3.59 ms, 181056 transactions
+resetSession, pool with connect: connect: 4577/s, p50 2.04 ms, p99 4.54 ms, 137315 transactions
+## round 3, concurrency 50: 5 4 2 3 1 7 6
+transactionKeepingFailure + transactionPooler without the check: 6230/s, p50 7.68 ms, p99 14.44 ms, 186949 transactions
+transactionKeepingFailure + transactionPooler: 2221/s, p50 21.76 ms, p99 37.97 ms, 66670 transactions
+transactionKeepingFailure: 6322/s, p50 7.59 ms, p99 14.41 ms, 189693 transactions
+transactionKeepingFailure + 3 timeouts: 4804/s, p50 9.95 ms, p99 20.11 ms, 144168 transactions
+drizzle db.transaction (baseline): 6303/s, p50 7.64 ms, p99 13.50 ms, 189118 transactions
+resetSession, pool with connect: connect: 4562/s, p50 10.30 ms, p99 21.08 ms, 136917 transactions
+resetSession, pool with connect: defaults: 4917/s, p50 9.77 ms, p99 18.24 ms, 147565 transactions
+
+# summary: transactions per second, median of the rounds [lowest-highest round]; median p50 latency
+## concurrency 1, pool 10
+drizzle db.transaction (baseline): 2110/s [2110-2110], p50 0.43 ms, 1 rounds
+transactionKeepingFailure: 2092/s [2092-2092], p50 0.43 ms, 1 rounds
+transactionKeepingFailure + 3 timeouts: 1568/s [1568-1568], p50 0.57 ms, 1 rounds
+transactionKeepingFailure + transactionPooler: 526/s [526-526], p50 1.73 ms, 1 rounds
+transactionKeepingFailure + transactionPooler without the check: 2089/s [2089-2089], p50 0.43 ms, 1 rounds
+resetSession, pool with connect: defaults: 1578/s [1578-1578], p50 0.56 ms, 1 rounds
+resetSession, pool with connect: connect: 1623/s [1623-1623], p50 0.57 ms, 1 rounds
+## concurrency 10, pool 10
+drizzle db.transaction (baseline): 6165/s [6165-6165], p50 1.51 ms, 1 rounds
+transactionKeepingFailure: 6235/s [6235-6235], p50 1.50 ms, 1 rounds
+transactionKeepingFailure + 3 timeouts: 4587/s [4587-4587], p50 2.05 ms, 1 rounds
+transactionKeepingFailure + transactionPooler: 2138/s [2138-2138], p50 4.43 ms, 1 rounds
+transactionKeepingFailure + transactionPooler without the check: 6035/s [6035-6035], p50 1.54 ms, 1 rounds
+resetSession, pool with connect: defaults: 4708/s [4708-4708], p50 1.99 ms, 1 rounds
+resetSession, pool with connect: connect: 4577/s [4577-4577], p50 2.04 ms, 1 rounds
+## concurrency 50, pool 10
+drizzle db.transaction (baseline): 6303/s [6303-6303], p50 7.64 ms, 1 rounds
+transactionKeepingFailure: 6322/s [6322-6322], p50 7.59 ms, 1 rounds
+transactionKeepingFailure + 3 timeouts: 4804/s [4804-4804], p50 9.95 ms, 1 rounds
+transactionKeepingFailure + transactionPooler: 2221/s [2221-2221], p50 21.76 ms, 1 rounds
+transactionKeepingFailure + transactionPooler without the check: 6230/s [6230-6230], p50 7.68 ms, 1 rounds
+resetSession, pool with connect: defaults: 4917/s [4917-4917], p50 9.77 ms, 1 rounds
+resetSession, pool with connect: connect: 4562/s [4562-4562], p50 10.30 ms, 1 rounds

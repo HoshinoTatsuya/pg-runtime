@@ -4,6 +4,7 @@ import { commitFailure } from './commit-failure';
 import { CommitRolledBackError } from './commit-rolled-back.error';
 import { connectAbortable } from './connect-abortable';
 import { APP_SETTINGS_RESET_SQL } from './constants/app-settings-reset.constant';
+import { COMMIT_PROBE } from './constants/commit-probe.constant';
 import { IN_FAILED_TRANSACTION } from './constants/in-failed-transaction.constant';
 import { NO_ACTIVE_TRANSACTION } from './constants/no-active-transaction.constant';
 import { SESSION_BASELINE } from './constants/session-baseline.constant';
@@ -244,16 +245,25 @@ export async function runAttempt<T, Tx extends TransactionHandle>(input: Attempt
       // pooler holds the server connection. After a COMMIT failure the transaction is already
       // gone: ROLLBACK could have gone to another server connection.
       const probing = before !== undefined && failure.stage === TRANSACTION_STAGE.work;
+      // After a COMMIT failure the same message reads `client_min_messages`: without it the
+      // absence of warning 25P01 cannot prove that COMMIT never reached the server (`COMMIT_PROBE`).
+      const afterCommit = failure.stage === TRANSACTION_STAGE.commit;
       const completed: string[] = [];
+      let rollbackSql: string = TRANSACTION_COMMAND.rollback;
+      if (probing) {
+        rollbackSql = `${TRANSACTION_COMMAND.rollback}; ${SESSION_PROBE_SQL}`;
+      } else if (afterCommit) {
+        rollbackSql = COMMIT_PROBE.sql;
+      }
       const rollback = await queryWithCeiling(
         client,
-        probing ? `${TRANSACTION_COMMAND.rollback}; ${SESSION_PROBE_SQL}` : TRANSACTION_COMMAND.rollback,
+        rollbackSql,
         rollbackTimeoutMs,
         markDestroying,
-        probing ? completed : undefined,
+        probing || afterCommit ? completed : undefined,
       );
-      // ROLLBACK succeeded, the check after it failed: the connection is healthy.
-      const probeFailed = !rollback.ok && probing && completed.length > 0;
+      // ROLLBACK succeeded, the query after it failed: the connection is healthy.
+      const probeFailed = !rollback.ok && (probing || afterCommit) && completed.length > 0;
       if (!rollback.ok && !probeFailed) {
         broken ??= rollback.error;
       }

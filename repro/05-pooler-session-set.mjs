@@ -5,9 +5,13 @@
 //
 // The diagnostic query, run where the wrong value shows up:
 //   SELECT current_setting('app.tenant_id', true) AS v, (now() = statement_timestamp()) AS own_tx
-// own_tx = true: this statement runs in its OWN transaction, so a non-empty v is session state left
-// on the server connection (look for SET without LOCAL); own_tx = false: we are inside a transaction
-// somebody did not close (look for a missing COMMIT).
+// Run it as a standalone statement without parameters (the simple query protocol), outside a transaction
+// of your own: with bind parameters Parse/Bind/Execute restart statement_timestamp(), and own_tx comes
+// out false even in the statement's own transaction. Run that way, own_tx = true: this statement runs in
+// its OWN transaction, so a non-empty v is session state left on the server connection (look for SET
+// without LOCAL); own_tx = false: the connection already had an open transaction, left by an earlier user
+// of the same pg Pool (PgBouncer never hands a server connection with an open transaction to another
+// client).
 import { describeError, main, report, requiredEnv, withDatabase } from './lib/harness.mjs';
 
 const DIAGNOSTIC =

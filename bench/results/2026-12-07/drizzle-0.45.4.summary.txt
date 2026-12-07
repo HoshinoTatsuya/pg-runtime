@@ -1,0 +1,27 @@
+# Node.js 24.22.1, drizzle-orm 0.45.4, pg 8.23.1, @hoshinotatsuya/pg-runtime 0.12.0, Postgres 17.11, connected directly (no pooler)
+# 5 outputs, rounds 1, 2, 3, 4, 5
+# summary: transactions per second, median of the rounds [lowest-highest round]; median p50 latency
+## concurrency 1, pool 10
+drizzle db.transaction (baseline): 2077/s [1837-2125], p50 0.43 ms, 5 rounds
+transactionKeepingFailure: 2047/s [1818-2121], p50 0.43 ms, 5 rounds
+transactionKeepingFailure + 3 timeouts: 1568/s [1423-1609], p50 0.57 ms, 5 rounds
+transactionKeepingFailure + transactionPooler: 518/s [430-536], p50 1.77 ms, 5 rounds
+transactionKeepingFailure + transactionPooler without the check: 2030/s [1921-2133], p50 0.43 ms, 5 rounds
+resetSession, pool with connect: defaults: 1578/s [1497-1647], p50 0.56 ms, 5 rounds
+resetSession, pool with connect: connect: 1560/s [1254-1623], p50 0.58 ms, 5 rounds
+## concurrency 10, pool 10
+drizzle db.transaction (baseline): 5964/s [5208-6213], p50 1.56 ms, 5 rounds
+transactionKeepingFailure: 6160/s [5529-6424], p50 1.52 ms, 5 rounds
+transactionKeepingFailure + 3 timeouts: 4573/s [3905-4865], p50 2.05 ms, 5 rounds
+transactionKeepingFailure + transactionPooler: 2137/s [2056-2171], p50 4.43 ms, 5 rounds
+transactionKeepingFailure + transactionPooler without the check: 6035/s [5430-6240], p50 1.54 ms, 5 rounds
+resetSession, pool with connect: defaults: 4708/s [4348-4787], p50 1.99 ms, 5 rounds
+resetSession, pool with connect: connect: 4577/s [3641-4711], p50 2.04 ms, 5 rounds
+## concurrency 50, pool 10
+drizzle db.transaction (baseline): 5932/s [4910-6303], p50 7.96 ms, 5 rounds
+transactionKeepingFailure: 6045/s [5257-6322], p50 7.86 ms, 5 rounds
+transactionKeepingFailure + 3 timeouts: 4415/s [4071-4916], p50 10.63 ms, 5 rounds
+transactionKeepingFailure + transactionPooler: 2120/s [1929-2221], p50 22.44 ms, 5 rounds
+transactionKeepingFailure + transactionPooler without the check: 5870/s [5256-6251], p50 8.23 ms, 5 rounds
+resetSession, pool with connect: defaults: 4483/s [4043-4917], p50 10.55 ms, 5 rounds
+resetSession, pool with connect: connect: 4427/s [4222-4562], p50 10.60 ms, 5 rounds

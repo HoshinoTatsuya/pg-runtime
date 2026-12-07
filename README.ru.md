@@ -37,7 +37,7 @@ export const transfer = (from: number, to: number, amount: number) =>
 
 | Вместо pg-runtime | Что у него лучше | Что остаётся на вас |
 |---|---|---|
-| собственный `db.transaction` drizzle | нет лишней зависимости; работает с любым драйвером drizzle, а не только с node-postgres; drizzle-orm 1.0 исправил четыре из семи дефектов ниже | 0.45: все семь дефектов ниже; 1.0: COMMIT, на который сервер ответил ROLLBACK, завершается успехом, обрыв после COMMIT не сообщается как «исход неизвестен», вложенный вызов на том же пуле ждёт второе соединение |
+| собственный `db.transaction` drizzle | нет лишней зависимости; работает с любым драйвером drizzle, а не только с node-postgres; drizzle-orm 1.0 исправил четыре из семи путей отказа ниже | 0.45: все семь путей отказа ниже; 1.0: COMMIT, на который сервер ответил ROLLBACK, завершается успехом (это issue drizzle, #6572); COMMIT, ответ на который потерян, выглядит обычной ошибкой (так у любого клиента, который только ждёт ответа на COMMIT); вложенный вызов на том же пуле ждёт второе соединение (ошибка использования, о которой drizzle не сообщает, #1687) |
 | ручной `pool.connect()` + `BEGIN` / `COMMIT` / `ROLLBACK`, как в [документации node-postgres](https://node-postgres.com/features/transactions) | нет зависимости, каждая строка в вашем коде | этот пример вызывает `client.release()` без аргумента даже после отказа ROLLBACK (истинный аргумент [уничтожает клиента](https://node-postgres.com/apis/pool); без аргумента pg-pool выбрасывает клиента, только если тот уже знает, что сокет закрыт), не вешает слушателя `'error'` на выданного клиента и не смотрит, что ответил COMMIT; вы получаете сырой `PoolClient`, а не `tx` drizzle |
 | транзакции драйвера, отличного от node-postgres (postgres.js, Neon serverless, PGlite) | там это единственный вариант | всё, что описано в этом README: пакет работает только с `Pool` node-postgres и drizzle-orm 0.45 или 1.0 |
 
@@ -51,13 +51,13 @@ export const transfer = (from: number, to: number, amount: number) =>
 
 | `db.transaction` | drizzle-orm 0.45.4 | drizzle-orm 1.0.0-rc.6 | Апстрим | `transactionKeepingFailure` |
 |---|---|---|---|---|
-| отказ BEGIN | соединение не возвращается в пул никогда: `max` таких отказов подвешивают всё обращение к базе | исправлено: соединение уничтожается | issue [#6341](https://github.com/drizzle-team/drizzle-orm/issues/6341), [#6114](https://github.com/drizzle-team/drizzle-orm/issues/6114) (закрыты, исправлено в 1.0.0-rc.5), [#6622](https://github.com/drizzle-team/drizzle-orm/issues/6622) (уничтожение соединения, 1.0.0-rc.6); для 0.45: PR [#6242](https://github.com/drizzle-team/drizzle-orm/pull/6242), [#6348](https://github.com/drizzle-team/drizzle-orm/pull/6348) (оба открыты) | соединение уничтожается |
+| отказ BEGIN | соединение не возвращается в пул никогда: `max` таких отказов подвешивают всё обращение к базе | исправлено: соединение уничтожается | issue [#6341](https://github.com/drizzle-team/drizzle-orm/issues/6341), [#6114](https://github.com/drizzle-team/drizzle-orm/issues/6114) (закрыты, исправлено в 1.0.0-rc.5), [#6622](https://github.com/drizzle-team/drizzle-orm/issues/6622) (уничтожение соединения: исправлено в 1.0.0-rc.6 по release notes, сам issue ещё открыт); для 0.45: PR [#6242](https://github.com/drizzle-team/drizzle-orm/pull/6242), [#6348](https://github.com/drizzle-team/drizzle-orm/pull/6348) (оба открыты) | соединение уничтожается |
 | отказ COMMIT, за которым не прошёл ROLLBACK | наружу отказ ROLLBACK, отказ COMMIT теряется | исправлено: наружу отказ COMMIT | заметки к релизу 1.0.0-rc.5; для 0.45: PR [#6348](https://github.com/drizzle-team/drizzle-orm/pull/6348) (открыт) | исходный отказ или `CommitOutcomeUnknownError` (следующие строки) |
 | соединение, на котором не прошёл ROLLBACK | возвращается в пул как исправное, пока его сокет выглядит открытым (например, после клиентского `query_timeout`); pg-pool выбрасывает его, только если клиент уже знает, что сокет закрыт | исправлено: освобождается с ошибкой, пул его уничтожает | issue [#6114](https://github.com/drizzle-team/drizzle-orm/issues/6114), [#6341](https://github.com/drizzle-team/drizzle-orm/issues/6341) (закрыты, исправлено в 1.0.0-rc.5); для 0.45: PR [#6120](https://github.com/drizzle-team/drizzle-orm/pull/6120) (открыт) | уничтожается |
 | сервер закрывает сессию, пока работа ждёт (`idle_in_transaction_session_timeout`, failover) | у выданного клиента нет слушателя `'error'`: необработанное событие `'error'` роняет процесс | исправлено на время транзакции: слушатель запоминает разрыв; клиент удерживается, пока не завершится колбэк | issue [#6437](https://github.com/drizzle-team/drizzle-orm/issues/6437) (закрыт, исправлено в 1.0.0-rc.5); удержание клиента: [#6701](https://github.com/drizzle-team/drizzle-orm/issues/6701) (открыт) | `TransactionConnectionLostError` с причиной от сервера, когда работа вернётся; до этого клиент удерживается и здесь (см. [Пределы](#гарантии-и-пределы)) |
 | COMMIT, на который сервер ответил ROLLBACK (работа перехватила отказ запроса) | завершается успехом, ничего не сохранено | так же | issue [#6572](https://github.com/drizzle-team/drizzle-orm/issues/6572) (открыт), PR [#6574](https://github.com/drizzle-team/drizzle-orm/pull/6574) (открыт) | `CommitRolledBackError` |
-| соединение оборвалось после отправки COMMIT | обычный отказ | так же | не найдено | `CommitOutcomeUnknownError`: «могло зафиксироваться», не повторяется |
-| вложенный `db.transaction` на том же пуле | ждёт второе соединение: при `max` параллельных вызовах пул встаёт навсегда | так же | не найдено | `NestedTransactionError` или, по запросу, точка сохранения |
+| ответ на COMMIT потерян (соединение оборвалось или на медленном COMMIT сработал `query_timeout`) | обычный отказ | так же | это не дефект drizzle: так сообщает любой клиент, который только ждёт ответа на COMMIT | `CommitOutcomeUnknownError`: «могло зафиксироваться», не повторяется ([если ответ на COMMIT потерян](#если-ответ-на-commit-потерян)) |
+| вложенный `db.transaction` на том же пуле | ждёт второе соединение: при `max` параллельных вызовах пул встаёт навсегда | так же | issue [#1687](https://github.com/drizzle-team/drizzle-orm/issues/1687): команда drizzle закрыла его 2026-09-24 как взаимную блокировку на уровне пула драйвера («Nothing can be done about it on drizzle side») | `NestedTransactionError` или, по запросу, точка сохранения |
 
 С drizzle-orm 1.0 пакет по-прежнему нужен для трёх последних строк и для всего, что ниже.
 
@@ -83,7 +83,8 @@ export const transfer = (from: number, to: number, amount: number) =>
 - Вложенный вызов на том же пуле отвергается или становится точкой сохранения, но не подвешивает пул
   ([Сырой SQL и точки сохранения](#сырой-sql-и-точки-сохранения)).
 
-Всё проверено на настоящем Postgres (15–18) и настоящем PgBouncer, на drizzle-orm 0.45 и 1.0.
+Всё проверено на настоящем Postgres (15–18; 19 пока не проверялся) и настоящем PgBouncer, на drizzle-orm 0.45 и
+1.0.
 
 ## Содержание
 
@@ -152,7 +153,7 @@ export async function placeOrder(db: Db, customer: string, total: number): Promi
     });
   } catch (error) {
     if (error instanceof CommitOutcomeUnknownError) {
-      // The connection broke after COMMIT was sent: the order MAY be stored.
+      // COMMIT was sent and its answer never came (a broken connection or query_timeout): the order MAY be stored.
       // Look it up by a business key before trying again.
     }
     throw error;
@@ -163,6 +164,80 @@ export async function placeOrder(db: Db, customer: string, total: number): Promi
 Для обычного случая этого достаточно: база drizzle (обязательно над `Pool`), работа через `tx`, а там, где важно
 «могло зафиксироваться», — обработка `CommitOutcomeUnknownError`. Без опций нет ни повторов, ни лишних запросов:
 BEGIN, работа, COMMIT.
+
+### Если ответ на COMMIT потерян
+
+COMMIT отправлен, а ответа нет: соединение оборвалось или клиентский `query_timeout` pg сработал, пока сервер ещё
+выполнял медленный COMMIT (отложенные триггеры, синхронная репликация, подвисший диск). По потерянному ответу не
+понять, зафиксировалась ли транзакция. Пакет решает только то, что может доказать:
+
+- сервер ответил на COMMIT ошибкой (отложенное ограничение, `40001` при фиксации): эта ошибка, ничего не записано;
+- соединение живо, и ROLLBACK сразу после проходит без предупреждения 25P01 («there is no transaction in progress»):
+  транзакция была ещё открыта, COMMIT не выполнялся, наружу идёт исходный отказ. В том же сообщении читается
+  `client_min_messages`: при `error` (настройка роли, базы или соединения) предупреждение не приходит вовсе, его
+  отсутствие ничего не доказывает, и это `CommitOutcomeUnknownError` с пояснением в `detail` (0.11 считала такой
+  случай «не выполнялся»; с 0.12.0 проверяется в [`src/connection-failure.db.spec.ts`](src/connection-failure.db.spec.ts));
+- всё остальное: `CommitOutcomeUnknownError`, без повторов. Соединение уничтожается, если оно сломано; после
+  клиентского таймаута и чистого ROLLBACK оно возвращается в пул.
+
+Сам исход пакет не выясняет. Postgres умеет: запомните номер транзакции в работе и спросите о нём
+[`pg_xact_status()`](https://www.postgresql.org/docs/17/functions-info.html) с другого соединения (`committed`,
+`aborted`, `in progress`; подготовленные транзакции видны как `in progress`, а для слишком старого номера сервер
+вернёт NULL). `pg_current_xact_id()` выдаёт транзакции номер, если его ещё нет, поэтому вызывайте его только там,
+где ответ важен. Набор тестов гоняет этот пример на COMMIT медленнее `query_timeout`: один раз транзакция
+фиксируется, другой раз COMMIT отвергнут ([`src/examples.db.spec.ts`](src/examples.db.spec.ts)):
+
+<!-- example: examples/commit-outcome.ts -->
+```ts
+import { CommitOutcomeUnknownError, transactionKeepingFailure } from '@hoshinotatsuya/pg-runtime';
+import { sql } from 'drizzle-orm';
+
+import { type createDb, orders } from './quick-start';
+
+type Handle = ReturnType<typeof createDb>;
+
+/** What Postgres remembers about a transaction: `pg_xact_status()`, or `unknown` once the id is too old. */
+export type OrderOutcome =
+  | { status: 'committed'; id?: number }
+  | { status: 'aborted' | 'in progress' | 'unknown' };
+
+export async function placeOrderFindingOutcome(
+  { db, pool }: Handle,
+  customer: string,
+  total: number,
+): Promise<OrderOutcome> {
+  let xid: string | undefined;
+  try {
+    const id = await transactionKeepingFailure(db, async (tx) => {
+      // Assigns the transaction id now (the INSERT would anyway) and keeps it outside the transaction.
+      const { rows } = await tx.execute<{ xid: string }>(sql`SELECT pg_current_xact_id()::text AS xid`);
+      xid = rows[0]?.xid;
+      const [row] = await tx.insert(orders).values({ customer, total }).returning({ id: orders.id });
+      if (row === undefined) {
+        throw new Error('INSERT … RETURNING returned no row');
+      }
+      return row.id;
+    });
+    return { status: 'committed', id };
+  } catch (error) {
+    if (!(error instanceof CommitOutcomeUnknownError) || xid === undefined) {
+      throw error;
+    }
+    // Asked on any connection of the pool: the one COMMIT went out on may be gone.
+    const { rows } = await pool.query<{ status: string | null }>(
+      'SELECT pg_xact_status($1::xid8) AS status',
+      [xid],
+    );
+    const status = rows[0]?.status;
+    // committed: do not write it again; aborted: nothing stored, safe to retry;
+    // in progress: COMMIT is still running (or the transaction is prepared), ask again later.
+    if (status === 'committed' || status === 'aborted' || status === 'in progress') {
+      return { status };
+    }
+    return { status: 'unknown' };
+  }
+}
+```
 
 ## API
 
@@ -459,7 +534,12 @@ DEFAULT; RESET ALL; UNLISTEN *; pg_advisory_unlock_all(); DISCARD TEMP; DISCARD 
 ### Под пулером в transaction mode
 
 За PgBouncer или Odyssey в **transaction mode** серверное соединение после каждой транзакции достаётся другому
-клиенту, и всё сессионное, что на нём осталось, получает он. `transactionPooler: true` держит два рубежа:
+клиенту, и сессионное состояние, которого пулер не отслеживает, получает он. PgBouncer восстанавливает только
+отслеживаемые параметры (`application_name`, `client_encoding`, `DateStyle`, `TimeZone`, `search_path` на Postgres
+18 и ещё несколько, плюс `track_extra_parameters`); собственные `app.*`, `statement_timeout`, `work_mem` и прочее
+остаются на серверном соединении. `server_reset_query_always = 1` заставляет PgBouncer выполнять `DISCARD ALL`
+после каждой транзакции: утечка превращается в потерю состояния у всех клиентов ценой ещё одного оператора на
+транзакцию. `transactionPooler: true` держит два рубежа:
 
 1. **До отправки — по тексту запроса**: `PoolerIncompatibleError` (`problems: string[]`), запрос до сервера не
    доходит. `SET`/`RESET` без `LOCAL` (в том числе `SET ROLE`, `SET SESSION AUTHORIZATION`), `LISTEN`/`UNLISTEN`,
@@ -536,11 +616,16 @@ export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
 ```
 
 **Как найти утёкшую настройку.** Там, где видно чужое значение, выполните
-`SELECT current_setting('app.tenant_id', true) AS v, (now() = statement_timestamp()) AS own_tx`.
-`own_tx = true` — запрос идёт в СВОЕЙ транзакции, значит непустое `v` — сессионное состояние, оставленное на
-серверном соединении (ищите `SET` без `LOCAL`); `own_tx = false` — вы внутри чужой незакрытой транзакции (ищите,
-кто не сделал `COMMIT`). [`repro/05-pooler-session-set.mjs`](repro/05-pooler-session-set.mjs) показывает первый
-случай за PgBouncer.
+`SELECT current_setting('app.tenant_id', true) AS v, (now() = statement_timestamp()) AS own_tx`
+отдельным оператором без параметров и вне своей транзакции (psql или `pool.query(text)` без значений). Запрос
+опирается на простой протокол: с параметрами (расширенный протокол: Parse, Bind, Execute) Postgres заново ставит
+`statement_timestamp()` на каждое сообщение, и `own_tx` выходит false даже в собственной транзакции запроса; внутри
+вашего же `BEGIN` он false по определению. Если запустить так: `own_tx = true` — запрос идёт в СВОЕЙ транзакции,
+значит непустое `v` — сессионное состояние, оставленное на серверном соединении (ищите `SET` без `LOCAL`);
+`own_tx = false` — выданное вам соединение уже несло открытую транзакцию, которую оставил прежний пользователь вашего
+же пула (ищите пропущенный `COMMIT` или утёкший BEGIN). PgBouncer в transaction mode никогда не отдаёт серверное
+соединение с открытой транзакцией другому клиенту, так что за ним открытая транзакция — всё равно транзакция вашего
+пула. [`repro/05-pooler-session-set.mjs`](repro/05-pooler-session-set.mjs) показывает первый случай за PgBouncer.
 
 Чего защита НЕ ловит (названо, чтобы на неё не ссылались):
 
@@ -555,11 +640,12 @@ export async function touch(db: ReturnType<typeof createPoolerDb>, id: number) {
 - `SET` обработчика connect для параметров, которые пулер не отслеживает (`statement_timeout`, `work_mem`,
   `search_path` ниже Postgres 18), остаётся на серверном соединении — задавайте их на роль/базу или на транзакцию.
 
-Цена: лишних обращений сверка не добавляет, но два её снимка стоят времени сервера. В двух прогонах 2026-12-07 (один
-INSERT на транзакцию, условия — в разделе [Стоимость](#стоимость)) медиана транзакции при одном вызывающем выросла с
-0,41 мс до 1,58–1,64 мс, а пропускной способности `db.transaction` осталась четверть при одном вызывающем и 38–42% при
-10 или 50 (без выброса, названного там). Один фильтр текста (`sessionStateCheck: false`) — в пределах разброса между
-прогонами.
+Цена: лишних обращений сверка не добавляет, но два её снимка стоят времени сервера. В пяти раундах на каждую ветку
+drizzle 2026-12-07 (один INSERT на транзакцию, условия — в разделе [Стоимость](#стоимость)) медиана транзакции при одном
+вызывающем выросла с 0,43 мс до 1,77–1,81 мс, а пропускной способности `db.transaction` осталась четверть при одном
+вызывающем и около трети при 10 или 50. Снимки читают `pg_locks`, а это на нагруженном сервере стоит каждой сессии:
+держите сверку подальше от горячих путей нагруженной базы. Один фильтр текста (`sessionStateCheck: false`) — в пределах
+разброса между раундами.
 
 ### `poolStats(pool | db)`
 
@@ -582,7 +668,7 @@ drizzle оборачивает всё, что бросил его запрос, 
 | Класс | Когда | Поля | Повтор |
 |---|---|---|---|
 | `CommitRolledBackError` | сервер ответил на COMMIT ROLLBACK (работа проглотила отказ запроса) | — | нет |
-| `CommitOutcomeUnknownError` | обрыв после отправки COMMIT: **могло зафиксироваться** | `cause` | никогда |
+| `CommitOutcomeUnknownError` | COMMIT отправлен, ответа нет (соединение оборвалось или сработал `query_timeout`): **могло зафиксироваться** ([подробно](#если-ответ-на-commit-потерян)) | `cause`, `detail` (почему пакет не смог определить исход, если знает) | никогда |
 | `TransactionConnectionLostError` | сервер разорвал сессию во время транзакции (бросается, когда работа вернётся) | `stage`, `cause`, `workError` | только обрыв до начала работы, с `retry.on: ['connection-before-work']` |
 | `AdvisoryLockLostError` | разрыв сессии во время работы `withSessionAdvisoryLock` | `lock`, `stage`, `cause`, `workError` | нет |
 | `TransactionLeftOpenError` | работа `withSessionAdvisoryLock` оставила открытую или прерванную транзакцию | `lock`, `cause` | нет |
@@ -622,7 +708,15 @@ drizzle оборачивает всё, что бросил его запрос, 
 Пределы:
 
 - **Задайте пулу `query_timeout`.** BEGIN и COMMIT, как и запросы работы, своего потолка не имеют: на замёрзшей сети
-  их ограничивает только `query_timeout` pg (без него вызов висит до таймаута TCP ОС).
+  их ограничивает только `query_timeout` pg (без него вызов висит до таймаута TCP ОС). Это клиентский таймер на
+  каждый запрос, включая запросы работы: сервер продолжает выполнять оператор, и соединение занято до его конца.
+  Ставьте его выше самого долгого законного запроса (или на отдельный запрос), добавьте серверный
+  `statement_timeout` и TCP keepalive (`keepAlive`) и учтите, что COMMIT дольше этого таймаута выйдет как
+  `CommitOutcomeUnknownError`.
+- **Точки сохранения — это подтранзакции.** `nested: 'savepoint'` и `tx.transaction()` drizzle открывают по одной;
+  больше 64 в одной транзакции переполняют кэш процесса (`PGPROC_MAX_CACHED_SUBXIDS` в
+  `src/include/storage/proc.h` Postgres) и замедляют проверки видимости на загруженном сервере. Где хватает
+  `INSERT … ON CONFLICT DO NOTHING`, точка сохранения не нужна.
 - `COMMIT; BEGIN` внутри работы не распознаётся: наш COMMIT закрывает вторую транзакцию.
 - Распознавание ручного `COMMIT`/`ROLLBACK` опирается на предупреждение 25P01: при `client_min_messages = error` на
   роли его не будет.
@@ -637,43 +731,73 @@ drizzle оборачивает всё, что бросил его запрос, 
 
 ## Стоимость
 
-Транзакций в секунду, два прогона [`bench/capacity.cjs`](bench/capacity.cjs) 2026-12-07, прогон 1 / прогон 2:
+Транзакций в секунду, [`bench/capacity.cjs`](bench/capacity.cjs) 2026-12-07: медиана пяти раундов, в скобках худший и
+лучший раунд. Сырой вывод каждого раунда и сводки: [`bench/results/2026-12-07/`](bench/results/2026-12-07/).
 
-| | 1 вызывающий | 10 вызывающих | 50 вызывающих |
+| drizzle-orm 0.45.4 | 1 вызывающий | 10 вызывающих | 50 вызывающих |
 |---|---|---|---|
-| `db.transaction` drizzle | 2 367 / 2 340 | 7 315 / 5 258 | 7 199 / 7 608 |
-| `transactionKeepingFailure` | 2 247 / 2 406 | 7 661 / 6 474 | 7 722 / 7 116 |
-| + 3 таймаута транзакции | 1 694 / 1 827 | 5 753 / 5 801 | 5 916 / 5 626 |
-| + `transactionPooler`, только фильтр текста | 2 367 / 2 131 | 7 026 / 7 302 | 7 095 / 7 100 |
-| + `transactionPooler` со сверкой состояния | 585 / 592 | 3 045 / 2 660 | 2 919 / 2 865 |
-| + `resetSession` (defaults) | 1 791 / 1 811 | 5 485 / 6 092 | 6 127 / 5 988 |
-| + `resetSession` (состояние после connect) | 1 454 / 1 830 | 5 521 / 5 771 | 5 536 / 5 430 |
+| `db.transaction` drizzle | 2 077 (1 837–2 125) | 5 964 (5 208–6 213) | 5 932 (4 910–6 303) |
+| `transactionKeepingFailure` | 2 047 (1 818–2 121) | 6 160 (5 529–6 424) | 6 045 (5 257–6 322) |
+| + 3 таймаута транзакции | 1 568 (1 423–1 609) | 4 573 (3 905–4 865) | 4 415 (4 071–4 916) |
+| + `transactionPooler`, только фильтр текста | 2 030 (1 921–2 133) | 6 035 (5 430–6 240) | 5 870 (5 256–6 251) |
+| + `transactionPooler` со сверкой состояния | 518 (430–536) | 2 137 (2 056–2 171) | 2 120 (1 929–2 221) |
+| + `resetSession` (defaults) | 1 578 (1 497–1 647) | 4 708 (4 348–4 787) | 4 483 (4 043–4 917) |
+| + `resetSession` (состояние после connect) | 1 560 (1 254–1 623) | 4 577 (3 641–4 711) | 4 427 (4 222–4 562) |
 
-Условия: ноутбук Apple M4 (macOS, Docker 29.9.3 в Docker Desktop), Node.js 24.22.1, Postgres 17.11 в Docker напрямую
-(без пулера), pg-runtime 0.11.0, drizzle-orm 0.45.2 и pg 8.18.0 (devDependencies репозитория), пул 10, один INSERT на
-транзакцию, 3 000 транзакций на ячейку после 500 на прогрев. Строки `resetSession` идут на пуле, обработчик connect
-которого задаёт `search_path`, `TimeZone` и `application_name`.
+| drizzle-orm 1.0.0-rc.6 | 1 вызывающий | 10 вызывающих | 50 вызывающих |
+|---|---|---|---|
+| `db.transaction` drizzle | 2 100 (1 935–2 160) | 5 896 (5 216–6 375) | 5 985 (5 708–6 338) |
+| `transactionKeepingFailure` | 2 122 (1 942–2 144) | 5 864 (5 406–6 391) | 6 266 (5 548–6 413) |
+| + 3 таймаута транзакции | 1 566 (1 167–1 634) | 4 275 (3 929–4 860) | 4 401 (4 242–4 815) |
+| + `transactionPooler`, только фильтр текста | 1 875 (1 712–2 204) | 5 598 (4 990–6 260) | 5 615 (5 104–6 193) |
+| + `transactionPooler` со сверкой состояния | 512 (480–574) | 2 019 (1 803–2 120) | 2 039 (1 666–2 228) |
+| + `resetSession` (defaults) | 1 593 (1 316–1 633) | 4 211 (4 045–4 804) | 4 312 (4 282–4 909) |
+| + `resetSession` (состояние после connect) | 1 545 (1 200–1 585) | 4 328 (3 958–4 698) | 4 286 (3 775–4 691) |
 
-Прогоны расходятся между собой: при 10 вызывающих сам `db.transaction` во втором прогоне вышел на 28% ниже, чем в
-первом (5 258 против 7 315). Поэтому таблицу стоит читать как диапазоны, а не как точные числа:
+Условия: ноутбук Apple M4 (macOS, Docker 29.9.3 в Docker Desktop), Node.js 24.22.1, Postgres 17.11 в Docker напрямую:
+**без PgBouncer, в том числе для строк `transactionPooler`** — они меряют работу самого пакета (фильтр текста, снимки
+состояния), а не пулер. pg-runtime 0.12.0 с pg 8.23.1 и ветками drizzle-orm из `repro/` (`BENCH_LINE`), пул 10, один
+INSERT на транзакцию. Каждый раунд меряет каждый вариант 30 с после 2 с прогрева на очищенной таблице, в порядке,
+перемешанном для каждого раунда и числа вызывающих (seed напечатан); каждый раунд — отдельный процесс, ветки шли по
+очереди. Строки `resetSession` идут на пуле, обработчик connect которого задаёт `search_path`, `TimeZone` и
+`application_name`.
 
-- Обёртка и фильтр текста пулера — в пределах 10% от `db.transaction` в обе стороны, без этого выброса. Их цену этот
-  замер не показывает.
-- Три таймаута и `resetSession` добавляют по одному запросу на транзакцию и стоят 15–39% пропускной способности
-  транзакции из одного INSERT, без того же выброса. Транзакция с большей работой платит тот же один запрос, то есть
-  меньшую долю; это не измерялось.
-- Дорогая — сверка состояния сессии: медиана транзакции при одном вызывающем выросла с 0,41 мс до 1,58–1,64 мс,
-  осталась четверть пропускной способности при одном вызывающем и 38–42% при 10 или 50. Если это слишком дорого,
-  `sessionStateCheck: false` оставляет один фильтр текста.
+Худший и лучший раунд одной ячейки различаются на 17% в медиане и до 30% в худшем случае, поэтому таблицу стоит читать
+как диапазоны:
+
+- Обёртка — в пределах 5% от `db.transaction` в обе стороны на обеих ветках, раунды перекрываются. Её цену этот замер
+  не показывает.
+- Один фильтр текста пулера: в пределах 2% на 0.45.4, на 5–11% ниже на 1.0.0-rc.6, раунды перекрываются. Если он что-то
+  и стоит, то меньше примерно десятой доли транзакции из одного INSERT.
+- Три таймаута и `resetSession` добавляют по одному запросу на транзакцию и оставили 71–79% пропускной способности.
+  Транзакция с большей работой платит тот же один запрос, то есть меньшую долю; это не измерялось.
+- Дорогая — сверка состояния сессии: медиана транзакции при одном вызывающем выросла с 0,43 мс до 1,77–1,81 мс,
+  осталась четверть пропускной способности при одном вызывающем (24–25%) и около трети при 10 или 50 (34–36%). Если
+  это слишком дорого, `sessionStateCheck: false` оставляет один фильтр текста.
 - Выше `max` пула транзакции ждут соединения.
 
-Воспроизвести: `pnpm build && scripts/with-postgres.sh node bench/capacity.cjs`; на вашей машине и в вашем прогоне
-числа будут другими.
+Чего не покажет простаивающая база на ноутбуке:
+
+- Сверка дважды за транзакцию читает системные представления, в том числе `pg_locks`. Postgres предупреждает, что
+  блокировка менеджера блокировок «could have some impact on database performance if this view is very frequently
+  accessed» ([`pg_locks`](https://www.postgresql.org/docs/17/view-pg-locks.html)): на нагруженном сервере эту цену
+  платит каждая сессия, а не только этот клиент. Держите сверку для тестов, стейджинга и редких путей; на горячих путях
+  нагруженной базы — `sessionStateCheck: false`.
+- Почему три таймаута стоят отдельного обращения, а снимки нет: таймауты уходят как `set_config($1, $2, true)` с
+  параметрами (extended protocol), а несколько команд в одном сообщении несёт только простой протокол, без параметров.
+  Значения опций пакет в текст SQL не подставляет, поэтому настройки — отдельный запрос; снимки — постоянный SQL и едут
+  в тех же сообщениях, что BEGIN и COMMIT.
+
+Воспроизвести: `sh repro/run.sh` (ставит обе ветки drizzle со сборкой из этого чекаута), затем
+`BENCH_LINE=repro/lines/drizzle-0.45 scripts/with-postgres.sh node bench/capacity.cjs` (или `drizzle-1.0`; без
+`BENCH_LINE` меряется `dist/` с devDependencies репозитория) и `node bench/capacity.cjs --summary <выводы>`. На вашей
+машине и в вашем прогоне числа будут другими.
 
 ## Совместимость
 
 - Node.js ≥ 24.
-- Postgres 15, 16, 17, 18 (полный набор идёт на каждой, с PgBouncer 1.26.1 перед ней).
+- Postgres 15, 16, 17, 18 (полный набор идёт на каждой, с PgBouncer 1.26.1 перед ней). PostgreSQL 19 (вышел
+  2026-11-19) пока не проверялся.
 - drizzle-orm `>=0.45.2 <0.46` и `>=1.0.0-rc.6 <2` (полный набор и проверка типов идут на 0.45.2 и 1.0.0-rc.6;
   различия — в разделе [Требования](#требования)), pg `^8.18.0`, TypeScript 5.9 – 7 (матрица потребителей:
   `commonjs`, `node16`, `nodenext`, `bundler` + ESM, `nodenext` + ESM, последние drizzle-orm/pg, TypeScript 7; с

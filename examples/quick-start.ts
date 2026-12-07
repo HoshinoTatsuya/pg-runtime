@@ -28,7 +28,7 @@ export async function placeOrder(db: Db, customer: string, total: number): Promi
     });
   } catch (error) {
     if (error instanceof CommitOutcomeUnknownError) {
-      // The connection broke after COMMIT was sent: the order MAY be stored.
+      // COMMIT was sent and its answer never came (a broken connection or query_timeout): the order MAY be stored.
       // Look it up by a business key before trying again.
     }
     throw error;

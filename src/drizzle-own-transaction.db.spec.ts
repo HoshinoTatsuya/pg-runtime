@@ -68,9 +68,16 @@ describeDb(`drizzle-orm ${DRIZZLE_LINE} db.transaction [requires PG_TEST_URL]`, 
       const original = client.query.bind(client) as (...args: unknown[]) => unknown;
       // biome-ignore lint/suspicious/noExplicitAny: replacing an overloaded driver method
       (client as any).query = (...args: unknown[]): unknown => {
-        const first = args[0] as string | { text?: string } | undefined;
+        const first = args[0] as string | { text?: string; callback?: (error: Error) => void } | undefined;
         const text = (typeof first === 'string' ? first : (first?.text ?? '')).trim().toLowerCase();
-        const failure = failures[text as Command];
+        // By the first statement: after a COMMIT failure the package sends ROLLBACK in one message with a SELECT.
+        const failure = failures[(text.split(';')[0] ?? '').trim() as Command];
+        if (failure !== undefined && typeof first === 'object' && typeof first.callback === 'function') {
+          // A query object (multi-statement) reports through its callback.
+          const callback = first.callback;
+          setImmediate(() => callback(failure));
+          return undefined;
+        }
         return failure ? Promise.reject(failure) : original(...args);
       };
     });
