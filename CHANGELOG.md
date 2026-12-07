@@ -5,6 +5,27 @@ All notable changes to `@hoshinotatsuya/pg-runtime` are documented here. The for
 [Semantic Versioning](https://semver.org/) with the pre-1.0 convention: a **minor** bump may break the API,
 a **patch** bump never does. Every breaking release has a "Migration" subsection.
 
+## [0.11.1] - 2026-12-07
+
+Documentation only: no code changes.
+
+### Changed
+
+- README (English and Russian): the cost numbers are replaced by a new "Cost" section with the two runs of
+  `bench/capacity.cjs` of 2026-12-07 (Apple M4, Node.js 24.22.1, Postgres 17.11 in Docker, drizzle-orm 0.45.2,
+  pg 8.18.0, pool 10, one INSERT per transaction), the conditions and the run-to-run noise (with 10 callers
+  `db.transaction` itself differed by 28% between the runs). The old figures (2.2 / 8.9 / 8.9 and 1.8–2.1 / 4.8–4.9 /
+  5.4–5.5 k tx/s) did not match these runs. The claim "timeouts cost a few percent for ten queries" is removed: it
+  was not measured.
+- README: `TransactionConnectionLostError` comes once the work returns; a work that never returns holds the
+  connection, as drizzle 1.0 does (#6701). Named in the failure table, the errors table and the limits.
+- README: the after-transaction state check under `transactionPooler` catches built-in parameters changed from DO
+  blocks, functions and `EXECUTE`, not custom `app.*` parameters set that way (they are not in `pg_settings`).
+- README: a connection whose ROLLBACK failed goes back to the pool as healthy on drizzle 0.45 only while its socket
+  still looks open; pg-pool drops a client that already knows its socket is gone.
+- README: the Upstream column of the `db.transaction` table is brought to the state of 2026-12-07 (#6341, #6114 and
+  #6437 closed as fixed in 1.0.0-rc.5, #6622 in rc.6, PR #6574 for #6572).
+
 ## [0.11.0] - 2026-12-07
 
 ### Changed
