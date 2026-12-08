@@ -20,6 +20,10 @@ pnpm install        # once, in the repository root
 sh repro/run.sh     # all reproductions; `sh repro/run.sh 03` runs the ones whose file name contains 03
 ```
 
+Another Postgres: `REPRO_PG_IMAGE=postgres:19-alpine sh repro/run.sh` (any image; the default stays the pinned
+17.11). The line after `starting Postgres and PgBouncer` names the version the run actually got, asked from the
+server. All six scripts behaved as documented on 17.11 and on 19.0 (`postgres:19-alpine`, 2026-12-08).
+
 Needs Node.js >= 24, pnpm, and Docker with compose. `run.sh`:
 
 1. builds the package from this checkout (`pnpm run build`, `npm pack`) and unpacks it into
@@ -28,7 +32,7 @@ Needs Node.js >= 24, pnpm, and Docker with compose. `run.sh`:
 2. installs [`package-lock.json`](package-lock.json) with `npm ci` (pg 8.23.1, drizzle-orm 0.45.4 and 1.0.0-rc.6,
    exact versions; nothing here touches the library's own dependencies or lockfile);
 3. starts [`compose.yml`](compose.yml): Postgres 17.11 (`postgres:17.11-alpine`, pinned by digest) and PgBouncer 1.26.1 in transaction mode with one
-   server connection per database, on ports Docker picks;
+   server connection per database, on ports Docker picks, and prints the server version the run got;
 4. runs `NN-*.mjs` one after another, removes the containers, and exits non-zero if any script failed.
 
 A single script runs against an already running server too:
@@ -83,7 +87,8 @@ $ sh repro/run.sh
 building the package from this checkout
 $ rimraf dist && tsc -p tsconfig.build.json && node scripts/emit-esm-types.cjs
 installing repro/package-lock.json
-starting Postgres 17 and PgBouncer (docker compose project pg-runtime-repro-14466)
+starting Postgres and PgBouncer (docker compose project pg-runtime-repro-91848)
+PostgreSQL 17.11, PgBouncer in transaction mode in front
 
 [1] A failed BEGIN: 10 failures on a pool of max 10, then one more query
   drizzle-orm 0.45.4, @hoshinotatsuya/pg-runtime 0.13.0

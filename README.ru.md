@@ -68,7 +68,7 @@ export const transfer = (from: number, to: number, amount: number) =>
 **Проверьте сами.** [`repro/`](repro/README.md) запускает `db.transaction` из drizzle и `transactionKeepingFailure`
 рядом, на drizzle-orm 0.45.4 и 1.0.0-rc.6, против настоящих Postgres 17 и PgBouncer: отказ BEGIN, ROLLBACK в ответ
 на COMMIT, обрыв после COMMIT, вложенный вызов, сессионный `SET` за пулером. Одна команда: `sh repro/run.sh`
-(описание на английском).
+(описание на английском); `REPRO_PG_IMAGE=postgres:19-alpine sh repro/run.sh` гоняет то же на 19.
 
 ## Что делает
 
@@ -87,8 +87,7 @@ export const transfer = (from: number, to: number, amount: number) =>
 - Вложенный вызов на том же пуле отвергается или становится точкой сохранения, но не подвешивает пул
   ([Сырой SQL и точки сохранения](#сырой-sql-и-точки-сохранения)).
 
-Всё проверено на настоящем Postgres (15–18; 19 пока не проверялся) и настоящем PgBouncer, на drizzle-orm 0.45 и
-1.0.
+Всё проверено на настоящем Postgres (15–19) и настоящем PgBouncer, на drizzle-orm 0.45 и 1.0.
 
 ## Содержание
 
@@ -851,8 +850,8 @@ INSERT на транзакцию. Каждый раунд меряет кажд�
 ## Совместимость
 
 - Node.js ≥ 24.
-- Postgres 15, 16, 17, 18 (полный набор идёт на каждой, с PgBouncer 1.26.1 перед ней). PostgreSQL 19 (вышел
-  2026-11-19) пока не проверялся.
+- Postgres 15, 16, 17, 18, 19 (полный набор идёт на каждой, с PgBouncer 1.26.1 перед ней; 19 проверен на 19.0,
+  воспроизведения тоже). Postgres ниже 15 не проверялся.
 - drizzle-orm `>=0.45.2 <0.46` и `>=1.0.0-rc.6 <1.0.0-rc.7` (полный набор и проверка типов идут на 0.45.2 и 1.0.0-rc.6;
   различия — в разделе [Требования](#требования)), pg `^8.18.0`, TypeScript 5.9 – 7 (матрица потребителей:
   `commonjs`, `node16`, `nodenext`, `bundler` + ESM, `nodenext` + ESM, последние drizzle-orm/pg, TypeScript 7; с

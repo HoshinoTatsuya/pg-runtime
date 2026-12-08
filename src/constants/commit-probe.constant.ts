@@ -16,7 +16,7 @@ import { TRANSACTION_COMMAND } from './transaction-command.constant';
  * `client_min_messages = error` the 0.11 classifier threw the plain timeout for a stored row.
  *
  * Levels at which a WARNING is sent to the client: every value of `client_min_messages` except
- * `error` (Postgres 15-18 accept DEBUG5-DEBUG1, LOG, NOTICE, WARNING, ERROR).
+ * `error` (Postgres 15-19 accept DEBUG5-DEBUG1, LOG, NOTICE, WARNING, ERROR).
  */
 export const COMMIT_PROBE = {
   sql: `${TRANSACTION_COMMAND.rollback}; SELECT current_setting('client_min_messages') AS level`,

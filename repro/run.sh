@@ -2,7 +2,8 @@
 # Runs every reproduction (repro/NN-*.mjs) against drizzle-orm 0.45.4 and 1.0.0-rc.6:
 #   1. builds the package from this checkout and unpacks it into each line's node_modules,
 #   2. installs repro/package-lock.json (pg, both drizzle-orm lines; never the library's own lockfile),
-#   3. starts Postgres 17 and PgBouncer (repro/compose.yml) on ports Docker picks,
+#   3. starts Postgres (17.11 pinned by digest; REPRO_PG_IMAGE=<image> runs another one) and PgBouncer
+#      (repro/compose.yml) on ports Docker picks, and prints the server version the run got,
 #   4. runs the scripts one after another and removes the containers.
 # Exits non-zero if any script does: a script fails when an outcome differs from the documented one.
 #
@@ -40,7 +41,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-echo "starting Postgres 17 and PgBouncer (docker compose project ${PROJECT})"
+echo "starting Postgres and PgBouncer (docker compose project ${PROJECT})"
 if ! docker compose -p "${PROJECT}" -f "${REPRO}/compose.yml" up -d --wait >"${REPRO}/.pack/compose.log" 2>&1; then
   cat "${REPRO}/.pack/compose.log" >&2
   docker compose -p "${PROJECT}" -f "${REPRO}/compose.yml" logs >&2
@@ -70,6 +71,15 @@ if [ "${ready}" != 1 ]; then
   docker compose -p "${PROJECT}" -f "${REPRO}/compose.yml" logs >&2
   exit 1
 fi
+# The version the run actually got (REPRO_PG_IMAGE may name any image), asked from the server itself.
+(cd "${REPRO}" && node -e '
+  const { Client } = require("pg");
+  const c = new Client({ connectionString: process.env.REPRO_PG_URL });
+  c.connect()
+    .then(() => c.query("SHOW server_version"))
+    .then((r) => { console.log(`PostgreSQL ${r.rows[0].server_version}, PgBouncer in transaction mode in front`); return c.end(); })
+    .catch((e) => { console.error(e); process.exit(1); });
+')
 
 failed=0
 count=0

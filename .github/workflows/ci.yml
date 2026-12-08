@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        postgres: ['15', '16', '17', '18']
+        postgres: ['15', '16', '17', '18', '19']
     env:
       PG_TEST_IMAGE: postgres:${{ matrix.postgres }}-alpine
     steps:
@@ -60,9 +60,10 @@ jobs:
     # repro/run.sh: every reproduction of the README's "Why not db.transaction?" table against drizzle-orm
     # 0.45.4 and 1.0.0-rc.6, with the package built from this commit. A script exits non-zero when an
     # outcome differs from the documented one (above all: when the package side stops behaving), and
-    # run.sh exits non-zero if any script did.
+    # run.sh exits non-zero if any script did. Twice: on the pinned 17.11 of the README's expected output, then on
+    # Postgres 19 (REPRO_PG_IMAGE; run.sh prints the server version it got).
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -72,6 +73,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: sh repro/run.sh
+      - run: sh repro/run.sh
+        env:
+          REPRO_PG_IMAGE: postgres:19-alpine
 
   consumers:
     # The packed package in throwaway consumer projects (commonjs, node16, nodenext, bundler+ESM,

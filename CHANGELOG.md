@@ -5,6 +5,21 @@ All notable changes to `@hoshinotatsuya/pg-runtime` are documented here. The for
 [Semantic Versioning](https://semver.org/) with the pre-1.0 convention: a **minor** bump may break the API,
 a **patch** bump never does. Every breaking release has a "Migration" subsection.
 
+## [0.13.1] - 2026-12-08
+
+No change in behaviour: the support statement, the reproductions and CI (two source comments now say 15–19).
+
+### Changed
+
+- Postgres 19 is supported and tested: the full suite (both drizzle lines, PgBouncer 1.26.1 in front) and all six
+  reproductions passed on PostgreSQL 19.0 (`postgres:19-alpine`). The README (English and Russian) says 15–19
+  instead of "15–18; 19 is not tested yet"; Postgres below 15 is still not tested.
+- CI: `19` in the Postgres matrix of the `test` job; the `repro` job runs the reproductions a second time on
+  `postgres:19-alpine`.
+- `repro/compose.yml`: `REPRO_PG_IMAGE` replaces the Postgres image (the default stays 17.11 pinned by digest), and
+  `repro/run.sh` prints the server version the run got (`SHOW server_version`), so a run on another image says
+  which server it measured. Documented in `repro/README.md`.
+
 ## [0.13.0] - 2026-12-08
 
 ### Added

@@ -4,8 +4,9 @@
 services:
   postgres:
     # Pinned by tag and digest: the mutable 17-alpine tag moves to every new minor release (17.12 since
-    # 2026-11-12), and the README's expected output was recorded on 17.11.
-    image: postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+    # 2026-11-12), and the README's expected output was recorded on 17.11. REPRO_PG_IMAGE runs the same scripts
+    # on another server, e.g. REPRO_PG_IMAGE=postgres:19-alpine; run.sh prints the version the run got.
+    image: ${REPRO_PG_IMAGE:-postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0}
     environment:
       # A throwaway server reachable only from 127.0.0.1 and the compose network: no passwords.
       POSTGRES_HOST_AUTH_METHOD: trust

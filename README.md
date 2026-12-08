@@ -67,7 +67,7 @@ transaction is refused, so of these rows only the lost COMMIT answer remains, an
 **Reproduce it yourself.** [`repro/`](repro/README.md) runs drizzle's `db.transaction` and
 `transactionKeepingFailure` side by side on drizzle-orm 0.45.4 and 1.0.0-rc.6 against a real Postgres 17 and
 PgBouncer: a failed BEGIN, COMMIT answered with ROLLBACK, a break after COMMIT, a nested call, a session `SET` behind
-the pooler. One command: `sh repro/run.sh`.
+the pooler. One command: `sh repro/run.sh`; `REPRO_PG_IMAGE=postgres:19-alpine sh repro/run.sh` runs it on 19.
 
 ## What it does
 
@@ -85,8 +85,7 @@ the pooler. One command: `sh repro/run.sh`.
 - Nested calls on the same pool are refused or become savepoints, never a pool deadlock
   ([Raw SQL and savepoints](#raw-sql-and-savepoints)).
 
-Everything is tested against a real Postgres (15–18; 19 is not tested yet) and a real PgBouncer, on drizzle-orm
-0.45 and 1.0.
+Everything is tested against a real Postgres (15–19) and a real PgBouncer, on drizzle-orm 0.45 and 1.0.
 
 ## Contents
 
@@ -859,8 +858,8 @@ Reproduce: `sh repro/run.sh` (installs both drizzle lines with this checkout's b
 ## Compatibility
 
 - Node.js ≥ 24.
-- Postgres 15, 16, 17, 18 (the full suite runs on each, with PgBouncer 1.26.1 in front). PostgreSQL 19 (released
-  2026-11-19) is not tested yet.
+- Postgres 15, 16, 17, 18, 19 (the full suite runs on each, with PgBouncer 1.26.1 in front; 19 checked on 19.0, the
+  reproductions too). Postgres below 15 is not tested.
 - drizzle-orm `>=0.45.2 <0.46` and `>=1.0.0-rc.6 <1.0.0-rc.7` (the full suite and the typecheck run against 0.45.2 and
   1.0.0-rc.6; differences in [Requirements](#requirements)), pg `^8.18.0`, TypeScript 5.9 – 7 (the consumer matrix
   covers `commonjs`, `node16`, `nodenext`, `bundler` + ESM, `nodenext` + ESM, latest drizzle-orm/pg, TypeScript 7;

@@ -2,7 +2,7 @@
  * Resetting own settings (`resetAppSettings`) to the session default is
  * the same as `RESET`: `set_config(name, NULL, false)` returns the setting to the
  * session startup value (`ALTER ROLE/DATABASE … SET`, a startup packet
- * parameter), rather than making it empty (checked on Postgres 15–18: the database default
+ * parameter), rather than making it empty (checked on Postgres 15–19: the database default
  * comes back). An empty string (`set_config(…, '', false)`) would itself leave a
  * session value, exactly the state the reset removes.
  *
