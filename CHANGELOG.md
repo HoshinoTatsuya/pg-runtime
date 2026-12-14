@@ -5,6 +5,13 @@ All notable changes to `@hoshinotatsuya/pg-runtime` are documented here. The for
 [Semantic Versioning](https://semver.org/) with the pre-1.0 convention: a **minor** bump may break the API,
 a **patch** bump never does. Every breaking release has a "Migration" subsection.
 
+## [0.13.2] - 2026-12-14
+
+### Documentation
+
+- `SECURITY.md`: how to report a vulnerability privately (a GitHub private security advisory), what to
+  expect and which versions get fixes; both READMEs link it.
+
 ## [0.13.1] - 2026-12-08
 
 No change in behaviour: the support statement, the reproductions and CI (two source comments now say 15–19).

@@ -898,6 +898,10 @@ in `test-deps/drizzle-1/specs`. With `PG_TEST_URL` and `PG_POOLER_URL` set (a Po
 database through PgBouncer in transaction mode with one server connection per database) no Docker is started; `PG_TEST_IMAGE` selects another Postgres image. `test:consumers` needs network access to the
 npm registry.
 
+## Security
+
+Report vulnerabilities privately, as described in [SECURITY.md](./SECURITY.md); please do not open a public issue for one.
+
 ## License
 
 [MIT](LICENSE) © 2026 Hoshino Tatsuya

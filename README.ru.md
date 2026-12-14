@@ -889,6 +889,10 @@ sh repro/run.sh         # воспроизведения таблицы «Поч
 та же база через PgBouncer в transaction mode с одним серверным соединением на базу) — docker не нужен;
 `PG_TEST_IMAGE` — другой образ Postgres. `test:consumers` нужен доступ к реестру npm.
 
+## Безопасность
+
+Об уязвимостях сообщайте закрыто, как описано в [SECURITY.md](./SECURITY.md); пожалуйста, не открывайте для этого публичный issue.
+
 ## Лицензия
 
 [MIT](LICENSE) © 2026 Hoshino Tatsuya
