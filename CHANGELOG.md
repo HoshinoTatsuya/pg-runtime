@@ -12,6 +12,15 @@ a **patch** bump never does. Every breaking release has a "Migration" subsection
 - `SECURITY.md`: how to report a vulnerability privately (a GitHub private security advisory), what to
   expect and which versions get fixes; both READMEs link it.
 
+### Tests
+
+- Two retry-cancellation specs (`cancellation in the pause between retries`, `a retry pause above the timer
+  limit is clamped`) started their abort timer at the start of the test, so on a busy machine the abort
+  could land in the attempt instead of the pause and the spec failed with the 40001 `DatabaseError`. The
+  abort is now scheduled from `observer.attemptFailed`, which runs right before the pause. Checked by
+  mutation: a pause that ignores the signal, an abort not wrapped in `TransactionRetryAbortedError` and
+  an unclamped pause each fail a spec.
+
 ## [0.13.1] - 2026-12-08
 
 No change in behaviour: the support statement, the reproductions and CI (two source comments now say 15–19).

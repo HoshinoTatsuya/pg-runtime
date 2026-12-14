@@ -840,13 +840,22 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
         drizzle({ client: pool }),
         async (_tx, client) => {
           attempts += 1;
-          if (attempts === 1) {
-            setTimeout(() => controller.abort(reason), 20);
-          }
           await failSerialization(client);
         },
         // The pause is up to 10 minutes: without interruption the refusal would come by the jest timeout.
-        { retry: { attempts: 5, backoffMs: 600_000 }, signal: controller.signal },
+        // The abort comes from `attemptFailed` (called right before the pause) one macrotask later, so it
+        // lands inside the pause on any machine; a wall-clock timer could fire during the attempt instead.
+        {
+          retry: { attempts: 5, backoffMs: 600_000 },
+          signal: controller.signal,
+          observer: {
+            attemptFailed: ({ willRetry }) => {
+              if (willRetry) {
+                setImmediate(() => controller.abort(reason));
+              }
+            },
+          },
+        },
       );
       // What goes out is both the cancellation reason and what was being retried (40001 in cause).
       const outcome = await withinSeconds(5, pending).catch((error: unknown) => error);
@@ -926,14 +935,27 @@ describeDb('transactionKeepingFailure [requires PG_TEST_URL]', () => {
     const reason = new Error('cancellation in a long pause');
     try {
       let attempts = 0;
-      const timer = setTimeout(() => controller.abort(reason), 300);
+      let timer: NodeJS.Timeout | undefined;
+      // The 300 ms count from the start of the pause (`attemptFailed` comes right before it), not from the
+      // start of the test: a slow first attempt must not take the abort into the attempt itself. An
+      // unclamped pause (1 ms) would start the second attempt long before the abort.
       const outcome = await transactionKeepingFailure(
         drizzle({ client: pool }),
         async (_tx, client) => {
           attempts += 1;
           await failSerialization(client);
         },
-        { retry: { attempts: 3, backoffMs: 1e15 }, signal: controller.signal },
+        {
+          retry: { attempts: 3, backoffMs: 1e15 },
+          signal: controller.signal,
+          observer: {
+            attemptFailed: ({ willRetry }) => {
+              if (willRetry && timer === undefined) {
+                timer = setTimeout(() => controller.abort(reason), 300);
+              }
+            },
+          },
+        },
       ).catch((error: unknown) => error);
       clearTimeout(timer);
       expect(outcome).toBeInstanceOf(TransactionRetryAbortedError);
